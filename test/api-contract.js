@@ -1,0 +1,147 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { build } = require('metarhia-build');
+
+const metautil = require('..');
+
+const EXPORTS = [
+  'CircularBuffer',
+  'Collector',
+  'ConsList',
+  'Deque',
+  'DomainError',
+  'Emitter',
+  'Error',
+  'Lease',
+  'List',
+  'ListNode',
+  'Pool',
+  'Queue',
+  'Result',
+  'Semaphore',
+  'Stack',
+  'Struct',
+  'Trie',
+  'UnrolledList',
+  'between',
+  'bytesToSize',
+  'collect',
+  'cons',
+  'crcToken',
+  'cryptoRandom',
+  'debounce',
+  'delay',
+  'deserializeHash',
+  'directoryExists',
+  'duration',
+  'ensureDirectory',
+  'exists',
+  'fileExists',
+  'fileExt',
+  'firstKey',
+  'flatObject',
+  'generateKey',
+  'generateToken',
+  'generateUUID',
+  'getSignature',
+  'getX509names',
+  'hashPassword',
+  'httpApiCall',
+  'intToIp',
+  'ipToInt',
+  'isConstant',
+  'isError',
+  'isFirstLetter',
+  'isFirstLower',
+  'isFirstUpper',
+  'isHashObject',
+  'isInstanceOf',
+  'jsonParse',
+  'makePrivate',
+  'md5',
+  'namespaceByPath',
+  'nextEvent',
+  'nowDate',
+  'nowDateTimeUTC',
+  'parseCookies',
+  'parseDay',
+  'parseEvery',
+  'parseHost',
+  'parseMonth',
+  'parseParams',
+  'parsePath',
+  'parseRange',
+  'projection',
+  'protect',
+  'random',
+  'receiveBody',
+  'replace',
+  'sample',
+  'serializeArguments',
+  'serializeHash',
+  'shuffle',
+  'sizeToBytes',
+  'snakeToCamel',
+  'spinalToCamel',
+  'split',
+  'throttle',
+  'timeout',
+  'timeoutify',
+  'toBool',
+  'toCamel',
+  'toLower',
+  'toLowerCamel',
+  'toUpperCamel',
+  'trimLines',
+  'uncons',
+  'unflatObject',
+  'validatePassword',
+  'validateToken',
+];
+
+const NODE_ONLY = [
+  'hashPassword',
+  'validatePassword',
+  'receiveBody',
+  'fileExists',
+  'ensureDirectory',
+];
+
+test('API: CommonJS root exposes all current documented names', () => {
+  assert.deepEqual(Object.keys(metautil).sort(), EXPORTS);
+});
+
+test('API: Node-only exports remain Node-only', () => {
+  const order = require('../build.json').order;
+  for (let i = 0; i < order.length; i++) {
+    const filename = order[i];
+    const source = fs.readFileSync(path.join('lib', filename), 'utf8');
+    assert.equal(source.includes('node:'), false, filename);
+  }
+  for (let i = 0; i < NODE_ONLY.length; i++) {
+    const name = NODE_ONLY[i];
+    assert.equal(typeof metautil[name], 'function');
+  }
+  const nodeSource = fs.readFileSync(path.join('lib', 'node.js'), 'utf8');
+  assert.equal(nodeSource.includes('node:'), true);
+});
+
+test('API: expected package entry metadata', () => {
+  const pkg = require('../package.json');
+  assert.equal(pkg.main, 'metautil.js');
+  assert.equal(pkg.types, 'metautil.d.ts');
+  assert.deepEqual(pkg.browser, { './metautil.js': './metautil.mjs' });
+});
+
+test('Build: generated artifact unchanged', () => {
+  const file = path.join(__dirname, '../metautil.mjs');
+  const before = fs.readFileSync(file);
+  build(path.join(__dirname, '..'));
+  const after = fs.readFileSync(file);
+  assert.equal(before.equals(after), true);
+});
