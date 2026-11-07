@@ -135,3 +135,152 @@ test('Pool: timeout removes correct waiting item', async (t) => {
 
   t.mock.timers.reset();
 });
+
+test('Pool: add fulfills oldest pending capture', async () => {
+  const pool = new metautil.Pool();
+  pool.add('A');
+  const held = await pool.capture();
+  assert.strictEqual(held.resource, 'A');
+  const pending = pool.capture();
+  pool.add('B');
+  const lease = await pending;
+  assert.strictEqual(lease.resource, 'B');
+  assert.strictEqual(pool.isFree('B'), false);
+  held.release();
+  lease.release();
+});
+
+test('Pool: waiting capture before new resource preserves FIFO', async () => {
+  const pool = new metautil.Pool();
+  pool.add('A');
+  const held = await pool.capture();
+  const first = pool.capture();
+  const second = pool.capture();
+  pool.add('B');
+  pool.add('C');
+  const leaseB = await first;
+  const leaseC = await second;
+  assert.strictEqual(leaseB.resource, 'B');
+  assert.strictEqual(leaseC.resource, 'C');
+  held.release();
+  leaseB.release();
+  leaseC.release();
+});
+
+test('Pool: pending waiter timeout removes only that waiter', async (t) => {
+  t.mock.timers.enable(['setTimeout']);
+  const pool = new metautil.Pool({ timeout: 100 });
+  pool.add('A');
+  const held = await pool.capture();
+  const expired = pool.capture().catch((error) => error);
+  t.mock.timers.tick(50);
+  const pending = pool.capture();
+  t.mock.timers.tick(50);
+  const error = await expired;
+  assert.strictEqual(error.message, 'Pool next item timeout');
+  pool.add('B');
+  const lease = await pending;
+  assert.strictEqual(lease.resource, 'B');
+  held.release();
+  lease.release();
+  t.mock.timers.reset();
+});
+
+test('Pool: many concurrent captures never duplicate same lease', async () => {
+  const pool = new metautil.Pool();
+  const resources = [];
+  for (let i = 0; i < 8; i++) {
+    const resource = { id: i };
+    resources.push(resource);
+    pool.add(resource);
+  }
+  const active = new Set();
+  const tasks = [];
+  for (let i = 0; i < 1000; i++) {
+    tasks.push(
+      (async () => {
+        const lease = await pool.capture();
+        assert.strictEqual(active.has(lease.resource), false);
+        active.add(lease.resource);
+        await Promise.resolve();
+        active.delete(lease.resource);
+        lease.release();
+      })(),
+    );
+  }
+  await Promise.all(tasks);
+  for (let i = 0; i < resources.length; i++) {
+    assert.strictEqual(pool.isFree(resources[i]), true);
+  }
+});
+
+test('Pool: double release throws', async () => {
+  const pool = new metautil.Pool();
+  pool.add({ id: 1 });
+  const lease = await pool.capture();
+  pool.release(lease);
+  assert.throws(() => pool.release(lease), {
+    message: 'Pool: release already released',
+  });
+  assert.throws(() => lease.release(), {
+    message: 'Pool: release already released',
+  });
+});
+
+test('Pool: false/zero/empty-string resources are capturable', async () => {
+  const resources = [false, 0, ''];
+  for (let i = 0; i < resources.length; i++) {
+    const resource = resources[i];
+    const pool = new metautil.Pool();
+    pool.add(resource);
+    const lease = await pool.capture();
+    assert.strictEqual(lease.resource, resource);
+    assert.strictEqual(pool.isFree(resource), false);
+    lease.release();
+    assert.strictEqual(pool.isFree(resource), true);
+  }
+});
+
+test('Pool: unexpected lease rejected', async () => {
+  const pool = new metautil.Pool();
+  pool.add({ id: 1 });
+  const other = new metautil.Pool();
+  other.add({ id: 2 });
+  const foreign = await other.capture();
+  assert.throws(() => pool.release({}), {
+    message: 'Pool: release unexpected lease',
+  });
+  assert.throws(() => pool.release(foreign), {
+    message: 'Pool: release unexpected lease',
+  });
+  foreign.release();
+});
+
+test('Pool: round robin remains stable', () => {
+  const pool = new metautil.Pool();
+  pool.add('A');
+  pool.add('B');
+  pool.add('C');
+  assert.strictEqual(pool.next(), 'A');
+  assert.strictEqual(pool.next(), 'B');
+  assert.strictEqual(pool.next(), 'C');
+  assert.strictEqual(pool.next(), 'A');
+  assert.strictEqual(pool.isFree('A'), true);
+  assert.strictEqual(pool.isFree('B'), true);
+  assert.strictEqual(pool.isFree('C'), true);
+});
+
+test('Pool: zero available causes no false free state', async () => {
+  const pool = new metautil.Pool();
+  const resources = ['A', 'B'];
+  pool.add(resources[0]);
+  pool.add(resources[1]);
+  const first = await pool.capture();
+  const second = await pool.capture();
+  assert.strictEqual(pool.isFree(resources[0]), false);
+  assert.strictEqual(pool.isFree(resources[1]), false);
+  first.release();
+  second.release();
+  assert.strictEqual(pool.isFree(resources[0]), true);
+  assert.strictEqual(pool.isFree(resources[1]), true);
+});

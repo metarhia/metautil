@@ -293,3 +293,47 @@ test('UnrolledList: fromArray', () => {
   const empty = UnrolledList.fromArray([]);
   assert.strictEqual(empty.size, 0);
 });
+
+test('NodePool: prefilled factory order preserved', () => {
+  let created = 0;
+  const pool = new NodePool(2, () => {
+    created++;
+    return created;
+  });
+  assert.strictEqual(pool.acquire(), 1);
+  assert.strictEqual(pool.acquire(), 2);
+});
+
+test('UnrolledList: repeated empty/refill', () => {
+  const sizes = [1, 8, 256];
+  for (let s = 0; s < sizes.length; s++) {
+    const list = new UnrolledList({ nodeSize: sizes[s], poolSize: 2 });
+    for (let i = 0; i < 10000; i++) {
+      list.enqueue(i);
+      assert.strictEqual(list.dequeue(), i);
+    }
+    assert.strictEqual(list.size, 0);
+    assert.strictEqual(list.isEmpty(), true);
+  }
+});
+
+test('UnrolledList: 1025-item boundary', () => {
+  const list = new UnrolledList();
+  for (let i = 0; i < 1025; i++) list.enqueue(i);
+  for (let i = 0; i < 1025; i++) assert.strictEqual(list.dequeue(), i);
+  list.clear();
+  assert.strictEqual(list.size, 0);
+  assert.strictEqual(list.isEmpty(), true);
+  assert.strictEqual(list.dequeue(), undefined);
+});
+
+test('UnrolledList: falsy values', () => {
+  const list = new UnrolledList({ nodeSize: 8 });
+  const values = [undefined, null, false, 0, ''];
+  for (let i = 0; i < values.length; i++) list.enqueue(values[i]);
+  assert.strictEqual(list.size, values.length);
+  for (let i = 0; i < values.length; i++) {
+    assert.strictEqual(list.dequeue(), values[i]);
+  }
+  assert.strictEqual(list.isEmpty(), true);
+});

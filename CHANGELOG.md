@@ -2,6 +2,41 @@
 
 ## [Unreleased][unreleased]
 
+Invalid input now fails closed. These calls used to succeed or throw for a
+different reason:
+
+- `Semaphore.leave()` with no permit and no waiter throws
+  `Semaphore over-release` and does not change `counter`
+- `ipToInt` returns `NaN` for non-canonical IPv4 (leading zeros, trailing
+  junk, out-of-range octets, whitespace, wrong arity)
+- `collect(['a', 'a'])` throws `TypeError` before a timer starts
+- `Result.fail(null)` and `Result.fail(undefined)` stay failures
+- `validateToken` returns `false` for tokens shorter than the 4-character
+  checksum instead of throwing
+- `CircularBuffer.reduce` / `ConsList.reduce` treat an explicit `undefined`
+  initial value as present, matching `Array.prototype.reduce`
+
+- `timeoutify` clears its timer on fulfillment, rejection, and timeout
+  without an unhandled rejection. It does not cancel the original operation
+- `Emitter` snapshots listeners and drops `once` callbacks before they run.
+  A listener past `maxListeners` is not registered. `listeners()` returns a
+  copy
+- `toAsyncIterable` delivers one FIFO sequence per iterator, including
+  `undefined`, and buffers until `return` / `throw`. A slow consumer can
+  retain every unread event. Break or `return()` to detach listeners
+- `Collector` shares one completion promise, treats own `undefined` as
+  present, stores `__proto__` as an own field, and clears its timeout on
+  success, failure, and abort
+- `Semaphore` validates options, keeps `timeout: 0` as an indefinite wait,
+  and hands the permit to the oldest waiter
+- `Pool.add` satisfies the oldest queued `capture` when every current
+  resource is leased. A timeout removes only that waiter
+- `deserializeHash` / `validatePassword` reject malformed or oversized
+  scrypt parameters before key derivation. `getX509names` accepts a missing
+  SAN. `statOrNull` propagates errors other than `ENOENT` and `ENOTDIR`
+- `parseCookies` keeps `=` inside a value. `flatObject` / `unflatObject`
+  do not write inherited prototypes
+- `CircularBuffer.includes` uses SameValueZero, so it finds `NaN`
 - Extended `UnrolledList` with `peek`, `isEmpty`, `clear`
 - Extended `UnrolledList` with `fromArray`
 - Added `Result.match` and number/string coercion via `Symbol.toPrimitive`

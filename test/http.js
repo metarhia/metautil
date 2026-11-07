@@ -1,5 +1,8 @@
 'use strict';
 
+const test = require('node:test');
+const assert = require('node:assert');
+
 const metatests = require('metatests');
 const metautil = require('..');
 
@@ -46,3 +49,10 @@ metatests.case(
     ],
   },
 );
+
+test('HTTP: parseCookies retains embedded equals', () => {
+  assert.deepStrictEqual(metautil.parseCookies('session=a=b==; flag=1'), {
+    session: 'a=b==',
+    flag: '1',
+  });
+});

@@ -301,8 +301,26 @@ test('ConsList: reduce', () => {
   );
   assert.deepStrictEqual(
     ConsList.of(1, 2).reduce((acc, v) => [acc, v], undefined),
-    [1, 2],
+    [[undefined, 1], 2],
   );
+});
+
+test('ConsList: reduce with explicit undefined', () => {
+  const seen = [];
+  ConsList.of(1, 2).reduce((acc, value, index) => {
+    seen.push([acc, value, index]);
+    return acc;
+  }, undefined);
+  assert.deepStrictEqual(seen, [
+    [undefined, 1, 0],
+    [undefined, 2, 1],
+  ]);
+  const omitted = [];
+  ConsList.of(1, 2).reduce((acc, value, index) => {
+    omitted.push([acc, value, index]);
+    return acc + value;
+  });
+  assert.deepStrictEqual(omitted, [[1, 2, 1]]);
 });
 
 test('ConsList: merge', () => {

@@ -119,3 +119,53 @@ test('Result: toPrimitive', () => {
   assert.strictEqual(`${ok}`, 'true');
   assert.strictEqual(`${fail}`, 'false');
 });
+
+test('Result: fail null remains failure', () => {
+  const result = Result.fail(null);
+  assert.strictEqual(result.ok, false);
+  assert.strictEqual(result.error, null);
+  assert.strictEqual(
+    result.match({ ok: () => 'ok', fail: (error) => error }),
+    null,
+  );
+  assert.strictEqual(
+    result.map(() => {
+      throw new Error('mapped');
+    }),
+    result,
+  );
+  assert.throws(
+    () => {
+      result.unwrap();
+    },
+    (error) => error === null,
+  );
+});
+
+test('Result: fail undefined remains failure', () => {
+  const result = Result.fail(undefined);
+  assert.strictEqual(result.ok, false);
+  assert.strictEqual(result.error, undefined);
+  assert.strictEqual(
+    result.match({ ok: () => 'ok', fail: (error) => error }),
+    undefined,
+  );
+  let mapped = false;
+  result.map(() => {
+    mapped = true;
+    return 1;
+  });
+  assert.strictEqual(mapped, false);
+  assert.throws(
+    () => {
+      result.unwrap();
+    },
+    (error) => error === undefined,
+  );
+});
+
+test('Result: new Result(42, null) remains success', () => {
+  const result = new Result(42, null);
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(result.unwrap(), 42);
+});

@@ -319,3 +319,37 @@ test('Struct: array and object defaults validate their types', () => {
     new TypeError('Invalid type for "metadata": expected object, got ref'),
   );
 });
+
+test('Struct: branch depth 128 preserves inherited values', () => {
+  const User = Struct.mutable('User', { id: 0, name: '' });
+  let record = new User({ id: 7, name: 'root' });
+  for (let i = 0; i < 128; i++) record = record.branch({ name: `n${i}` });
+  assert.strictEqual(record instanceof User, true);
+  assert.strictEqual(record.name, 'n127');
+  assert.strictEqual(record.id, 7);
+});
+
+test('Struct: branch mutability unchanged', () => {
+  const Frozen = Struct.immutable('Frozen', { name: '' });
+  const Sealed = Struct.mutable('Sealed', { id: 0, name: '' });
+  const frozen = new Frozen({ name: 'a' }).branch({ name: 'b' });
+  const sealed = new Sealed({ id: 1, name: 'a' }).branch({ name: 'b' });
+  assert.strictEqual(Object.isFrozen(frozen), true);
+  assert.strictEqual(Object.isSealed(sealed), true);
+  assert.strictEqual(Object.isFrozen(sealed), false);
+  assert.throws(() => {
+    sealed.update({ id: 2 });
+  });
+});
+
+test('Struct: parent remains unchanged', () => {
+  const User = Struct.mutable('User', { id: 0, name: '' });
+  const parent = new User({ id: 1, name: 'Marcus' });
+  const branched = parent.branch({ name: 'Commodus' });
+  assert.strictEqual(parent.name, 'Marcus');
+  assert.strictEqual(branched.name, 'Commodus');
+  const forked = parent.fork({ name: 'Lucius' });
+  assert.strictEqual(parent.name, 'Marcus');
+  assert.strictEqual(forked.name, 'Lucius');
+  assert.strictEqual(Object.getPrototypeOf(forked), User.prototype);
+});
