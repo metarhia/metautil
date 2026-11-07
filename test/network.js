@@ -292,3 +292,27 @@ test('Network: httpApiCall (GET)', async () => {
 
   server.close();
 });
+
+test('Network: ipToInt rejects noncanonical octets', () => {
+  const samples = [
+    '256.1.1.1',
+    '1.2.3.999',
+    '1foo.2.3.4',
+    '1.2.3.4x',
+    '-1.2.3.4',
+    '1.2.3',
+    '01.2.3.4',
+    '1.2.3. 4',
+  ];
+  for (let i = 0; i < samples.length; i++) {
+    assert.strictEqual(Number.isNaN(metautil.ipToInt(samples[i])), true);
+  }
+});
+
+test('Network: ipToInt/intToIp roundtrip', () => {
+  const values = [0, 1, 0x7f000001, 0xc0a80101, 0xffffffff];
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    assert.strictEqual(metautil.ipToInt(metautil.intToIp(value)), value);
+  }
+});

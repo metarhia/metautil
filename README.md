@@ -12,6 +12,28 @@
 - Install: `npm install metautil`
 - Require: `const metautil = require('metautil')`
 
+## Behavior notes
+
+- `timeoutify` races the input against a timer. Settling the wrapper does not
+  cancel or stop the original promise.
+- `Emitter.toAsyncIterable` keeps an unbounded FIFO of events until the
+  iterator is closed. Break out of `for await` or call `return()` so the
+  event and `error` listeners are removed. A slow consumer retains every
+  unread value.
+- `Struct.branch` shares the parent through the prototype. Unspecified fields
+  stay inherited, `instanceof` still holds, and a deep chain keeps every
+  parent alive. `fork` copies into a flat record. A sealed branch cannot
+  assign an inherited field that `branch` did not set.
+- `validateToken` checks a 4-character MD5 prefix (16 bits). It is not a
+  message authentication code. Tokens shorter than that checksum are `false`.
+- `Semaphore.leave()` throws `Semaphore over-release` when no permit is held
+  and nobody is waiting. `timeout: 0` waits indefinitely.
+- `collect` with duplicate key names throws `TypeError`. An own `undefined`
+  value counts as present.
+- `ipToInt` returns `NaN` unless the string is exactly four decimal octets in
+  `0..255` with no leading zeros.
+- `Result.fail(null)` and `Result.fail(undefined)` are failures.
+
 ## Async utilities
 
 - `toBool = [() => true, () => false]`
@@ -19,6 +41,7 @@
 - `timeout(msec: number, signal?: AbortSignal): Promise<void>`
 - `delay(msec: number, signal?: AbortSignal): Promise<void>`
 - `timeoutify(promise: Promise<unknown>, msec: number): Promise<unknown>`
+  — does not cancel `promise` when the timer wins
 - `throttle(fn: (...args: Array<unknown>) => unknown, msec: number): LimitControl`
   - At most once per `msec`: leading call, trailing with latest args
 - `debounce(fn: Function, msec: number): LimitControl`
@@ -196,7 +219,8 @@ try {
 - `generateKey(possible: string, length: number): string`
 - `crcToken(secret: string, key: string): string`
 - `generateToken(secret: string, characters: string, length: number): string`
-- `validateToken(secret: string, token: string): boolean`
+- `validateToken(secret: string, token: string): boolean` — legacy 16-bit
+  checksum, not a MAC
 - `serializeHash(hash: Buffer, salt: Buffer): string`
 - `deserializeHash(phcString: string): HashInfo`
 - `hashPassword(password: string): Promise<string>`
@@ -299,7 +323,7 @@ const size = loaded.map((buffer) => buffer.length).unwrap(0);
 - Deprecated in 4.x: `fetch(url: string, options?: FetchOptions): Promise<Response>`
 - `receiveBody(stream: IncomingMessage, limit?: number): Promise<Buffer>` —
   reads the request body; default `limit` is 10MB
-- `ipToInt(ip?: string): number`
+- `ipToInt(ip?: string): number` — canonical IPv4, otherwise `NaN`
 - `intToIp(int: number): string`
 - `httpApiCall(url: string, options: ApiOptions): Promise<object>`
   - `options.method?: HttpMethod`
@@ -345,7 +369,7 @@ Generated class:
 - `static mutable: boolean`
 - `update(updates: object): this` (mutable only)
 - `fork(updates?: object): StructRecord`
-- `branch(updates?: object): StructRecord`
+- `branch(updates?: object): StructRecord` — prototype chain, not a copy
 - `toObject(): object`
 
 ```js
@@ -1133,8 +1157,13 @@ passReferenceSomewhere(ee);
 const iterable = ee.toAsyncIterable('eventB');
 for await (const eventData of iterable) {
   console.log({ eventData });
+  break;
 }
 ```
+
+Events emitted before the iterator is created are not replayed. Events emitted
+while `next()` is pending, or before it is called, are queued in order for
+that iterator only. Close the iterator to drop the buffer and the listeners.
 
 ## License & Contributors
 

@@ -103,3 +103,154 @@ test('Semaphore real life usage', async () => {
   assert.strictEqual(semaphore.queue.length, 0);
   assert.strictEqual(semaphore.counter, concurrency);
 });
+
+test('Semaphore: over-release throws and preserves counter', () => {
+  const semaphore = new Semaphore({ concurrency: 1 });
+  assert.throws(() => {
+    semaphore.leave();
+  }, /Semaphore over-release/);
+  assert.strictEqual(semaphore.counter, 1);
+});
+
+test('Semaphore: timeout zero never creates 0ms expiry', async (t) => {
+  t.mock.timers.enable(['setTimeout']);
+  const semaphore = new Semaphore({ concurrency: 1, size: 1, timeout: 0 });
+  await semaphore.enter();
+  let entered = false;
+  const waiting = semaphore.enter().then(() => {
+    entered = true;
+  });
+  t.mock.timers.tick(1000);
+  await Promise.resolve();
+  assert.strictEqual(entered, false);
+  assert.strictEqual(semaphore.queue.length, 1);
+  semaphore.leave();
+  await waiting;
+  semaphore.leave();
+  t.mock.timers.reset();
+});
+
+test('Semaphore: FIFO handoff', async () => {
+  const semaphore = new Semaphore({ concurrency: 1, size: 3, timeout: 0 });
+  await semaphore.enter();
+  const order = [];
+  const first = semaphore.enter().then(() => {
+    order.push('A');
+  });
+  const second = semaphore.enter().then(() => {
+    order.push('B');
+  });
+  const third = semaphore.enter().then(() => {
+    order.push('C');
+  });
+  semaphore.leave();
+  await first;
+  semaphore.leave();
+  await second;
+  semaphore.leave();
+  await third;
+  assert.deepStrictEqual(order, ['A', 'B', 'C']);
+  semaphore.leave();
+});
+
+test('Semaphore: timeouts remove specific waiter', async (t) => {
+  t.mock.timers.enable(['setTimeout']);
+  const semaphore = new Semaphore({ concurrency: 1, size: 2, timeout: 100 });
+  await semaphore.enter();
+  const first = semaphore.enter();
+  t.mock.timers.tick(50);
+  let secondDone = false;
+  const second = semaphore.enter().then(() => {
+    secondDone = true;
+  });
+  t.mock.timers.tick(50);
+  await assert.rejects(first, { message: 'Semaphore timeout' });
+  assert.strictEqual(secondDone, false);
+  assert.strictEqual(semaphore.queue.length, 1);
+  semaphore.leave();
+  await second;
+  assert.strictEqual(secondDone, true);
+  semaphore.leave();
+  t.mock.timers.reset();
+});
+
+test('Semaphore: queue capacity enforced', async () => {
+  const semaphore = new Semaphore({ concurrency: 1, size: 2, timeout: 0 });
+  await semaphore.enter();
+  const waiting = semaphore.enter();
+  semaphore.enter();
+  await assert.rejects(semaphore.enter(), {
+    message: 'Semaphore queue is full',
+  });
+  semaphore.leave();
+  await waiting;
+  semaphore.leave();
+  semaphore.leave();
+});
+
+test('Semaphore: invalid options rejected', () => {
+  const invalidConcurrency = [0, -1, 1.5, Number.NaN, Infinity];
+  for (let i = 0; i < invalidConcurrency.length; i++) {
+    const concurrency = invalidConcurrency[i];
+    assert.throws(
+      () => new Semaphore({ concurrency }),
+      /Semaphore concurrency/,
+    );
+  }
+  assert.throws(() => new Semaphore({ concurrency: 1, size: -1 }), /size/);
+  assert.throws(() => new Semaphore({ concurrency: 1, size: 1.5 }), /size/);
+  assert.throws(
+    () => new Semaphore({ concurrency: 1, timeout: -1 }),
+    /timeout/,
+  );
+  assert.throws(
+    () => new Semaphore({ concurrency: 1, timeout: Number.NaN }),
+    /timeout/,
+  );
+  assert.throws(
+    () => new Semaphore({ concurrency: 1, timeout: Infinity }),
+    /timeout/,
+  );
+});
+
+test('Semaphore: high contention returns to empty', async () => {
+  const semaphore = new Semaphore({ concurrency: 8, size: 1000, timeout: 0 });
+  const tasks = [];
+  for (let i = 0; i < 1000; i++) {
+    tasks.push(
+      (async () => {
+        await semaphore.enter();
+        try {
+          await Promise.resolve();
+        } finally {
+          semaphore.leave();
+        }
+      })(),
+    );
+  }
+  await Promise.all(tasks);
+  assert.strictEqual(semaphore.counter, 8);
+  assert.strictEqual(semaphore.queue.length, 0);
+  assert.strictEqual(semaphore.empty, true);
+});
+
+test('Semaphore: no duplicate handoff after timeout', async (t) => {
+  t.mock.timers.enable(['setTimeout']);
+  const semaphore = new Semaphore({ concurrency: 1, size: 1, timeout: 100 });
+  await semaphore.enter();
+  let settled = 0;
+  const waiting = semaphore.enter().then(
+    () => {
+      settled++;
+    },
+    () => {
+      settled++;
+    },
+  );
+  t.mock.timers.tick(100);
+  semaphore.leave();
+  await waiting;
+  assert.strictEqual(settled, 1);
+  assert.strictEqual(semaphore.counter, 1);
+  t.mock.timers.reset();
+});

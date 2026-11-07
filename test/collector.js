@@ -1,5 +1,7 @@
 'use strict';
 
+const { spawnSync } = require('node:child_process');
+const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert');
 
@@ -295,4 +297,177 @@ test('Collector: validate scheme(invalid)', async () => {
   dc.set('key2', 2);
 
   await assert.rejects(async () => dc, { message: 'Schema validate error' });
+});
+
+test('Collector: three simultaneous awaits share completion', async () => {
+  const collector = collect(['a']);
+  const pending = Promise.all([
+    collector.then((data) => data.a),
+    collector.then((data) => data.a),
+    collector.then((data) => data.a),
+  ]);
+  collector.set('a', 1);
+  assert.deepStrictEqual(await pending, [1, 1, 1]);
+});
+
+test('Collector: multiple awaits after completion', async () => {
+  const collector = collect(['a']);
+  collector.set('a', 1);
+  const first = await collector;
+  const second = await collector;
+  assert.deepStrictEqual(first, { a: 1 });
+  assert.deepStrictEqual(second, { a: 1 });
+});
+
+test('Collector: three rejection subscribers', async () => {
+  const sentinel = new Error('sentinel');
+  const collector = collect(['a']);
+  const pending = Promise.allSettled([
+    collector.then(),
+    collector.then(),
+    collector.then(),
+  ]);
+  collector.fail(sentinel);
+  const results = await pending;
+  assert.strictEqual(results.length, 3);
+  for (let i = 0; i < results.length; i++) {
+    assert.strictEqual(results[i].status, 'rejected');
+    assert.strictEqual(results[i].reason, sentinel);
+  }
+});
+
+test('Collector: fail before first await', () => {
+  const fixture = path.join(__dirname, '../fixtures/collector-fail.js');
+  const result = spawnSync(
+    process.execPath,
+    ['--unhandled-rejections=strict', fixture],
+    { encoding: 'utf8' },
+  );
+  assert.strictEqual(result.status, 0);
+  assert.strictEqual(result.stderr, '');
+});
+
+test('Collector: undefined expected key completes', async () => {
+  const collector = collect(['a', 'b']);
+  collector.set('a', undefined);
+  assert.strictEqual(collector.count, 1);
+  collector.set('b', 1);
+  assert.strictEqual(collector.count, 2);
+  assert.deepStrictEqual(await collector, { a: undefined, b: 1 });
+});
+
+test('Collector: duplicate undefined respects reassign false', async () => {
+  const collector = collect(['a', 'b']);
+  collector.set('a', undefined);
+  collector.set('a', undefined);
+  await assert.rejects(async () => collector, {
+    message: 'Collector reassign mode is off',
+  });
+});
+
+test('Collector: empty keys completes immediately', async () => {
+  const collector = collect([]);
+  assert.strictEqual(collector.done, true);
+  assert.deepStrictEqual(await collector, {});
+});
+
+test('Collector: duplicate expected names rejected', () => {
+  assert.throws(() => collect(['a', 'a']), TypeError);
+});
+
+test('Collector: __proto__ is stored as own data', async () => {
+  const payload = { polluted: true };
+  const collector = collect(['__proto__']);
+  collector.set('__proto__', payload);
+  const result = await collector;
+  const descriptor = Object.getOwnPropertyDescriptor(result, '__proto__');
+  assert.strictEqual(Object.getPrototypeOf(result), Object.prototype);
+  assert.strictEqual(descriptor.value, payload);
+  assert.strictEqual({}.polluted, undefined);
+});
+
+test('Collector: timeout and completion settle once', async (t) => {
+  t.mock.timers.enable(['setTimeout']);
+  const collector = collect(['a'], { defaults: { a: 1 }, timeout: 10 });
+  let settled = 0;
+  const pending = collector.then(
+    (data) => {
+      settled++;
+      return data;
+    },
+    () => {
+      settled++;
+      return null;
+    },
+  );
+  t.mock.timers.tick(10);
+  assert.deepStrictEqual(await pending, { a: 1 });
+  t.mock.timers.tick(1000);
+  await Promise.resolve();
+  assert.strictEqual(settled, 1);
+  assert.strictEqual(collector.signal.aborted, false);
+  t.mock.timers.reset();
+});
+
+test('Collector: finish stops timeout', async (t) => {
+  t.mock.timers.enable(['setTimeout']);
+  const collector = collect(['a'], { timeout: 50 });
+  collector.set('a', 1);
+  assert.deepStrictEqual(await collector, { a: 1 });
+  t.mock.timers.tick(1000);
+  assert.strictEqual(collector.signal.aborted, false);
+  assert.deepStrictEqual(collector.data, { a: 1 });
+  t.mock.timers.reset();
+});
+
+test('Collector: defaults work for missing undefined values', async (t) => {
+  t.mock.timers.enable(['setTimeout']);
+  const collector = collect(['a', 'b'], {
+    defaults: { a: 1, b: 2 },
+    timeout: 20,
+  });
+  collector.set('a', undefined);
+  t.mock.timers.tick(20);
+  assert.deepStrictEqual(await collector, { a: undefined, b: 2 });
+  t.mock.timers.reset();
+});
+
+test('Collector: public fields remain available', () => {
+  const validate = () => {};
+  const collector = collect(['a'], { validate, defaults: { a: 0 } });
+  collector.reassign = true;
+  collector.exact = false;
+  assert.strictEqual(collector.reassign, true);
+  assert.strictEqual(collector.exact, false);
+  assert.deepStrictEqual(collector.keys, ['a']);
+  assert.strictEqual(collector.count, 0);
+  assert.strictEqual(collector.done, false);
+  assert.deepStrictEqual(collector.data, {});
+  assert.strictEqual(collector.timeout, 0);
+  assert.strictEqual(collector.validate, validate);
+  assert.deepStrictEqual(collector.defaults, { a: 0 });
+  assert.ok(collector.signal);
+});
+
+test('Collector: synchronous throw in wait', async () => {
+  const sentinel = new Error('wait threw');
+  const collector = collect(['a']);
+  collector.wait('a', () => {
+    throw sentinel;
+  });
+  await assert.rejects(
+    async () => collector,
+    (error) => error === sentinel,
+  );
+});
+
+test('Collector: thenable from another realm', async () => {
+  const collector = collect(['a']);
+  const thenable = {
+    then(resolve) {
+      resolve(3);
+    },
+  };
+  collector.wait('a', thenable);
+  assert.deepStrictEqual(await collector, { a: 3 });
 });

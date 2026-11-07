@@ -146,6 +146,7 @@ const abortable = (msec, signal, label, onElapsed) =>
     let timer = null;
     const onAbort = () => {
       clearTimeout(timer);
+      if (signal !== null) signal.removeEventListener('abort', onAbort);
       reject(new Error(message, { name: 'AbortError' }));
     };
     timer = setTimeout(() => {
@@ -169,12 +170,25 @@ const delay = (msec, signal = null) =>
 
 const timeoutify = (promise, msec) =>
   new Promise((resolve, reject) => {
+    let pending = true;
     const timer = setTimeout(() => {
+      if (!pending) return;
+      pending = false;
       reject(timeoutError(msec));
     }, msec);
-    promise.then(resolve, reject).finally(() => {
+    const succeed = (value) => {
+      if (!pending) return;
+      pending = false;
       clearTimeout(timer);
-    });
+      resolve(value);
+    };
+    const fail = (error) => {
+      if (!pending) return;
+      pending = false;
+      clearTimeout(timer);
+      reject(error);
+    };
+    promise.then(succeed, fail);
   });
 
 const createDeferred = (fn) => ({ fn, timer: null, args: null });
@@ -430,28 +444,57 @@ const jsonParse = (data = null) => {
 const isHashObject = (o) =>
   typeof o === 'object' && o !== null && !Array.isArray(o);
 
+const OBJECT_SPECIAL_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+const writeObjectKey = (target, key, value) => {
+  if (!OBJECT_SPECIAL_KEYS.has(key)) {
+    target[key] = value;
+    return;
+  }
+  Object.defineProperty(target, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+};
+
+const readOwn = (target, key) => {
+  let value = undefined;
+  if (!Object.hasOwn(target, key)) return value;
+  if (OBJECT_SPECIAL_KEYS.has(key)) {
+    const descriptor = Object.getOwnPropertyDescriptor(target, key);
+    value = descriptor.value;
+  } else {
+    value = target[key];
+  }
+  return value;
+};
+
 const flatObject = (source, fields = []) => {
   const target = {};
-  for (const entry of Object.entries(source)) {
-    const key = entry[0];
-    const value = entry[1];
+  const keys = Object.keys(source);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const value = readOwn(source, key);
     if (!isHashObject(value)) {
-      target[key] = value;
+      writeObjectKey(target, key, value);
       continue;
     }
     if (fields.length > 0 && !fields.includes(key)) {
-      target[key] = { ...value };
+      writeObjectKey(target, key, { ...value });
       continue;
     }
-    for (const childEntry of Object.entries(value)) {
-      const childKey = childEntry[0];
-      const childValue = childEntry[1];
+    const childKeys = Object.keys(value);
+    for (let j = 0; j < childKeys.length; j++) {
+      const childKey = childKeys[j];
+      const childValue = readOwn(value, childKey);
       const combined = `${key}${toUpperCamel(childKey)}`;
-      if (source[combined] !== undefined) {
+      if (Object.hasOwn(source, combined)) {
         const error = `Can not combine keys: key "${combined}" already exists`;
         throw new Error(error);
       }
-      target[combined] = childValue;
+      writeObjectKey(target, combined, childValue);
     }
   }
   return target;
@@ -459,21 +502,27 @@ const flatObject = (source, fields = []) => {
 
 const unflatObject = (source, fields) => {
   const result = {};
-  for (const entry of Object.entries(source)) {
-    const key = entry[0];
-    const value = entry[1];
+  const keys = Object.keys(source);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const value = readOwn(source, key);
     const prefix = fields.find((name) => key.startsWith(name));
     if (prefix !== undefined) {
       if (Object.hasOwn(source, prefix)) {
         throw new Error(`Can not combine keys: key "${prefix}" already exists`);
       }
       const newKey = key.substring(prefix.length).toLowerCase();
-      const section = result[prefix];
-      if (section !== undefined) section[newKey] = value;
-      else result[prefix] = { [newKey]: value };
+      const section = readOwn(result, prefix);
+      if (section !== undefined) {
+        writeObjectKey(section, newKey, value);
+      } else {
+        const created = {};
+        writeObjectKey(created, newKey, value);
+        writeObjectKey(result, prefix, created);
+      }
       continue;
     }
-    result[key] = value;
+    writeObjectKey(result, key, value);
   }
   return result;
 };
@@ -510,6 +559,32 @@ const isInstanceOf = (obj, constrName) => obj?.constructor?.name === constrName;
 
 // collector.js
 
+const COLLECTOR_SPECIAL_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
+const isThenable = (value) => {
+  if (value === null) return false;
+  const type = typeof value;
+  if (type !== 'object' && type !== 'function') return false;
+  return typeof value.then === 'function';
+};
+
+const writeCollectorKey = (target, key, value) => {
+  if (!COLLECTOR_SPECIAL_KEYS.has(key)) {
+    target[key] = value;
+    return;
+  }
+  Object.defineProperty(target, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+};
+
 class Collector {
   done = false;
   data = {};
@@ -520,42 +595,66 @@ class Collector {
   timeout = 0;
   defaults = {};
   validate = null;
-  #fulfill = null;
+  #promise = null;
+  #resolve = null;
   #reject = null;
   #cause = null;
   #controller = null;
   #signal = null;
+  #timer = null;
 
   constructor(keys, options = {}) {
+    const seen = new Set();
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (seen.has(key)) {
+        throw new TypeError(`Duplicate collector key: ${key}`);
+      }
+      seen.add(key);
+    }
     const { exact = true, reassign = false } = options;
     const { timeout = 0, defaults = {}, validate = null } = options;
     this.validate = validate;
     this.keys = keys;
     this.exact = Boolean(exact);
     this.reassign = Boolean(reassign);
-    if (typeof defaults === 'object') this.defaults = defaults;
+    if (typeof defaults === 'object' && defaults !== null) {
+      this.defaults = defaults;
+    }
     this.#controller = new AbortController();
     this.#signal = this.#controller.signal;
-    if (typeof timeout === 'number') {
-      this.timeout = timeout;
-      if (timeout > 0) {
-        const timer = AbortSignal.timeout(timeout);
-        this.#signal = AbortSignal.any([this.#signal, timer]);
-        this.#signal.addEventListener('abort', () => {
-          this.#default();
-          if (this.done) return;
-          this.fail(this.#signal.reason);
-        });
-      }
-    }
+    if (keys.length === 0) this.done = true;
+    if (typeof timeout === 'number') this.timeout = timeout;
+    if (this.timeout > 0 && !this.done) this.#armTimer();
   }
 
-  #default() {
-    const { defaults, data } = this;
-    const keys = Object.keys(defaults);
-    for (let i = 0; i < keys.length; i++) {
-      const key = keys[i];
-      if (data[key] === undefined) this.set(key, defaults[key]);
+  #armTimer() {
+    this.#timer = setTimeout(() => {
+      this.#timer = null;
+      if (this.done) return;
+      this.#applyDefaults();
+      if (this.done) return;
+      const reason = new DOMException(
+        'The operation was aborted due to timeout',
+        'TimeoutError',
+      );
+      this.#controller.abort(reason);
+      this.fail(reason);
+    }, this.timeout);
+  }
+
+  #clearTimer() {
+    if (this.#timer === null) return;
+    clearTimeout(this.#timer);
+    this.#timer = null;
+  }
+
+  #applyDefaults() {
+    const defaults = this.defaults;
+    const names = Object.keys(defaults);
+    for (let i = 0; i < names.length; i++) {
+      const key = names[i];
+      if (!Object.hasOwn(this.data, key)) this.set(key, defaults[key]);
     }
   }
 
@@ -570,59 +669,76 @@ class Collector {
       this.fail(new Error(`Unexpected key: ${key}`));
       return;
     }
-    const has = this.data[key] !== undefined;
+    const has = Object.hasOwn(this.data, key);
     if (has && !this.reassign) {
       const error = new Error('Collector reassign mode is off');
-      return void this.fail(error);
+      this.fail(error);
+      return;
     }
     if (!has && expected) this.count++;
-    this.data[key] = value;
-    if (this.count === this.keys.length) {
-      this.done = true;
-      if (this.validate !== null) {
-        try {
-          this.validate(this.data);
-        } catch (error) {
-          this.#cause = error;
-        }
+    writeCollectorKey(this.data, key, value);
+    if (this.count !== this.keys.length) return;
+    this.done = true;
+    if (this.validate !== null) {
+      try {
+        this.validate(this.data);
+      } catch (error) {
+        this.#cause = error;
       }
-      this.#finish();
     }
+    this.#finish();
   }
 
   take(key, fn, ...args) {
-    fn(...args, (error, data) => {
-      if (error !== null && error !== undefined) this.fail(error);
-      else this.set(key, data);
-    });
-  }
-
-  wait(key, fn, ...args) {
-    const promise = fn instanceof Promise ? fn : fn(...args);
-    this.#await(key, promise);
-  }
-
-  collect(sources) {
-    const keys = Object.keys(sources);
-    for (let i = 0; i < keys.length; i++) {
-      const key = keys[i];
-      this.#await(key, sources[key]);
+    try {
+      fn(...args, (error, data) => {
+        if (error !== null && error !== undefined) this.fail(error);
+        else this.set(key, data);
+      });
+    } catch (error) {
+      this.fail(error);
     }
   }
 
-  #await(key, thenable) {
-    thenable.then(
-      (data) => this.set(key, data),
-      (error) => this.fail(error),
-    );
+  wait(key, fn, ...args) {
+    try {
+      const promise = isThenable(fn) ? fn : fn(...args);
+      this.#subscribe(key, promise);
+    } catch (error) {
+      this.fail(error);
+    }
+  }
+
+  collect(sources) {
+    const names = Object.keys(sources);
+    for (let i = 0; i < names.length; i++) {
+      const key = names[i];
+      this.#subscribe(key, sources[key]);
+    }
+  }
+
+  #subscribe(key, thenable) {
+    try {
+      thenable.then(
+        (data) => {
+          this.set(key, data);
+        },
+        (error) => {
+          this.fail(error);
+        },
+      );
+    } catch (error) {
+      this.fail(error);
+    }
   }
 
   fail(error) {
+    if (this.done) return;
     this.done = true;
-    const cause = error ?? new Error('Collector aborted');
-    this.#cause = cause;
-    this.#controller.abort();
-    if (this.#reject !== null) this.#reject(cause);
+    this.#cause = error ?? new Error('Collector aborted');
+    this.#clearTimer();
+    if (!this.#controller.signal.aborted) this.#controller.abort();
+    this.#settle();
   }
 
   abort() {
@@ -630,19 +746,33 @@ class Collector {
   }
 
   #finish() {
-    if (this.#cause !== null) {
-      if (this.#reject !== null) this.#reject(this.#cause);
-    } else if (this.#fulfill !== null) {
-      this.#fulfill(this.data);
-    }
+    this.#clearTimer();
+    this.#settle();
+  }
+
+  #settle() {
+    this.#clearTimer();
+    if (this.#resolve === null) return;
+    const resolve = this.#resolve;
+    const reject = this.#reject;
+    this.#resolve = null;
+    this.#reject = null;
+    if (this.#cause !== null) reject(this.#cause);
+    else resolve(this.data);
+  }
+
+  #ensure() {
+    if (this.#promise !== null) return this.#promise;
+    this.#promise = new Promise((resolve, reject) => {
+      this.#resolve = resolve;
+      this.#reject = reject;
+    });
+    if (this.done) this.#settle();
+    return this.#promise;
   }
 
   then(onFulfilled, onRejected = null) {
-    return new Promise((resolve, reject) => {
-      this.#fulfill = resolve;
-      this.#reject = reject;
-      if (this.done) this.#finish();
-    }).then(onFulfilled, onRejected);
+    return this.#ensure().then(onFulfilled, onRejected);
   }
 }
 
@@ -653,63 +783,100 @@ const collect = (keys, options) => new Collector(keys, options);
 const DONE = { done: true, value: undefined };
 const DEFAULT_MAX_LISTENERS = 10;
 
+const isEmpty = (head, items) => head >= items.length;
+
 class EventIterator {
-  #resolvers = [];
+  #values = [];
+  #valueHead = 0;
+  #readers = [];
+  #readerHead = 0;
   #emitter = null;
   #eventName = '';
   #listener = null;
   #onerror = null;
   #done = false;
+  #detached = false;
 
   constructor(emitter, eventName) {
     this.#emitter = emitter;
     this.#eventName = eventName;
 
     this.#listener = (value) => {
-      const resolvers = this.#resolvers;
-      this.#resolvers = [];
-      for (const resolver of resolvers) {
-        resolver.resolve({ done: false, value });
+      if (this.#detached) return;
+      if (!isEmpty(this.#readerHead, this.#readers)) {
+        const reader = this.#readers[this.#readerHead];
+        this.#readers[this.#readerHead] = undefined;
+        this.#readerHead++;
+        if (isEmpty(this.#readerHead, this.#readers)) {
+          this.#readers = [];
+          this.#readerHead = 0;
+        }
+        reader.resolve({ done: false, value });
+        return;
       }
+      this.#values.push(value);
     };
     emitter.on(eventName, this.#listener);
 
     this.#onerror = (error) => {
-      const resolvers = this.#resolvers;
-      this.#resolvers = [];
-      for (const resolver of resolvers) {
-        resolver.reject(error);
-      }
-      this.#finalize();
+      this.#detach();
+      this.#rejectReaders(error);
     };
     emitter.on('error', this.#onerror);
   }
 
   next() {
+    if (this.#done) return Promise.resolve(DONE);
+    if (!isEmpty(this.#valueHead, this.#values)) {
+      const value = this.#values[this.#valueHead];
+      this.#values[this.#valueHead] = undefined;
+      this.#valueHead++;
+      if (isEmpty(this.#valueHead, this.#values)) {
+        this.#values = [];
+        this.#valueHead = 0;
+      }
+      return Promise.resolve({ done: false, value });
+    }
     return new Promise((resolve, reject) => {
-      if (this.#done) return void resolve(DONE);
-      this.#resolvers.push({ resolve, reject });
+      this.#readers.push({ resolve, reject });
     });
   }
 
-  #finalize() {
-    if (this.#done) return;
+  #rejectReaders(error) {
+    const readers = this.#readers;
+    const head = this.#readerHead;
+    this.#readers = [];
+    this.#readerHead = 0;
+    for (let i = head; i < readers.length; i++) readers[i].reject(error);
+  }
+
+  #resolveReaders() {
+    const readers = this.#readers;
+    const head = this.#readerHead;
+    this.#readers = [];
+    this.#readerHead = 0;
+    for (let i = head; i < readers.length; i++) readers[i].resolve(DONE);
+  }
+
+  #detach() {
+    if (this.#detached) return;
+    this.#detached = true;
     this.#done = true;
     this.#emitter.off(this.#eventName, this.#listener);
     this.#emitter.off('error', this.#onerror);
-    for (const resolver of this.#resolvers) {
-      resolver.resolve(DONE);
-    }
-    this.#resolvers.length = 0;
+    this.#values = [];
+    this.#valueHead = 0;
   }
 
   async return() {
-    this.#finalize();
+    this.#detach();
+    this.#resolveReaders();
     return DONE;
   }
 
   async throw() {
-    this.#finalize();
+    this.#detach();
+    this.#resolveReaders();
     return DONE;
   }
 }
@@ -743,40 +910,47 @@ class Emitter {
       throw new Error('Unhandled error');
     }
     const listeners = event.on.slice();
-    const promises = listeners.map(async (fn) => fn(value));
-    const { on, once } = event;
-    if (once.size > 0) {
-      const remaining = [];
-      for (let i = 0; i < on.length; i++) {
-        const listener = on[i];
-        if (!once.has(listener)) remaining.push(listener);
-      }
-      if (remaining.length === 0) {
-        this.#events.delete(eventName);
-      } else {
-        this.#events.set(eventName, { on: remaining, once: new Set() });
-      }
+    this.#dropOnce(eventName, event);
+    const promises = new Array(listeners.length);
+    for (let i = 0; i < listeners.length; i++) {
+      const listener = listeners[i];
+      promises[i] = (async () => listener(value))();
     }
     return Promise.all(promises).then(() => undefined);
   }
 
-  #addListener(eventName, listener, once) {
-    let event = this.#events.get(eventName);
-    if (event === undefined) {
-      event = { on: [], once: new Set() };
-      this.#events.set(eventName, event);
-    } else if (event.on.includes(listener)) {
+  #dropOnce(eventName, event) {
+    if (event.once.size === 0) return;
+    const remaining = [];
+    const listeners = event.on;
+    for (let i = 0; i < listeners.length; i++) {
+      const listener = listeners[i];
+      if (!event.once.has(listener)) remaining.push(listener);
+    }
+    if (remaining.length === 0) {
+      this.#events.delete(eventName);
+      return;
+    }
+    this.#events.set(eventName, { on: remaining, once: new Set() });
+  }
+
+  #addListener(eventName, listener, isOnce) {
+    const event = this.#events.get(eventName);
+    const count = event === undefined ? 0 : event.on.length;
+    if (event !== undefined && event.on.includes(listener)) {
       throw new Error('Duplicate listeners detected');
     }
-    event.on.push(listener);
-    if (once) event.once.add(listener);
-    if (event.on.length > this.#maxListeners) {
+    if (count >= this.#maxListeners) {
       const max = String(this.#maxListeners);
       throw new Error(
         `MaxListenersExceededWarning: Possible memory leak. ` +
           `Current maxListeners is ${max}.`,
       );
     }
+    const record = event ?? { on: [], once: new Set() };
+    if (event === undefined) this.#events.set(eventName, record);
+    record.on.push(listener);
+    if (isOnce) record.once.add(listener);
   }
 
   on(eventName, listener) {
@@ -816,7 +990,8 @@ class Emitter {
   listeners(eventName) {
     if (eventName === undefined) throw new Error('Expected eventName');
     const event = this.#events.get(eventName);
-    return event === undefined ? [] : event.on;
+    if (event === undefined) return [];
+    return event.on.slice();
   }
 
   listenerCount(eventName) {
@@ -851,10 +1026,11 @@ const parseParams = (params) => {
 const parseCookies = (cookie) => {
   const values = [];
   const items = cookie.split(';');
-  for (const item of items) {
-    const parts = item.split('=');
-    const key = parts[0].trim();
-    const val = (parts[1] ?? '').trim();
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const eq = item.indexOf('=');
+    const key = (eq === -1 ? item : item.slice(0, eq)).trim();
+    const val = (eq === -1 ? '' : item.slice(eq + 1)).trim();
     values.push([key, val]);
   }
   return Object.fromEntries(values);
@@ -872,6 +1048,16 @@ const parseRange = (range) => {
 };
 
 // pool.js
+
+const finishPoolWait = (waiting, settle, value) => {
+  if (waiting.done) return;
+  waiting.done = true;
+  if (waiting.timer !== null) {
+    clearTimeout(waiting.timer);
+    waiting.timer = null;
+  }
+  settle(value);
+};
 
 class Lease {
   #resource = null;
@@ -920,12 +1106,10 @@ class Pool {
     if (this.#items.length === 0) return null;
     if (this.#available === 0) {
       return new Promise((resolve, reject) => {
-        const waiting = { resolve, timer: null };
+        const waiting = { resolve, reject, timer: null, done: false };
         if (this.#timeout > 0) {
           waiting.timer = setTimeout(() => {
-            const position = this.#queue.indexOf(waiting);
-            this.#queue.splice(position, 1);
-            reject(new Error('Pool next item timeout'));
+            this.#expireWait(waiting);
           }, this.#timeout);
         }
         this.#queue.push(waiting);
@@ -950,7 +1134,15 @@ class Pool {
     if (this.#items.indexOf(resource) !== -1) {
       throw new Error('Pool: add duplicates');
     }
+    const index = this.#items.length;
     this.#items.push(resource);
+    const waiting = this.#queue.shift();
+    if (waiting !== undefined && !waiting.done) {
+      this.#free.push(false);
+      const lease = this.#createLease(resource, index);
+      finishPoolWait(waiting, waiting.resolve, lease);
+      return;
+    }
     this.#free.push(true);
     this.#available++;
   }
@@ -982,12 +1174,19 @@ class Pool {
     return lease;
   }
 
+  #expireWait(waiting) {
+    if (waiting.done) return;
+    const position = this.#queue.indexOf(waiting);
+    if (position !== -1) this.#queue.splice(position, 1);
+    const error = new Error('Pool next item timeout');
+    finishPoolWait(waiting, waiting.reject, error);
+  }
+
   #releaseResource(resource, index) {
     const waiting = this.#queue.shift();
-    if (waiting !== undefined) {
-      clearTimeout(waiting.timer);
+    if (waiting !== undefined && !waiting.done) {
       const lease = this.#createLease(resource, index);
-      waiting.resolve(lease);
+      finishPoolWait(waiting, waiting.resolve, lease);
       return;
     }
     this.#free[index] = true;
@@ -1002,10 +1201,14 @@ const NO_DEFAULT = Symbol('NoDefault');
 class Result {
   #value = null;
   #error = null;
+  #failed = false;
 
-  constructor(value = null, error = null) {
-    this.#value = value;
-    this.#error = error;
+  constructor(value, error) {
+    const hasValue = arguments.length > 0;
+    const hasError = arguments.length > 1;
+    this.#value = hasValue ? value : null;
+    this.#failed = hasError && error !== null;
+    this.#error = this.#failed ? error : null;
   }
 
   static ok(value = null) {
@@ -1013,7 +1216,11 @@ class Result {
   }
 
   static fail(error) {
-    return new Result(null, error);
+    const result = new Result();
+    result.#failed = true;
+    result.#value = null;
+    result.#error = arguments.length === 0 ? null : error;
+    return result;
   }
 
   static from(fn) {
@@ -1043,34 +1250,52 @@ class Result {
   }
 
   get ok() {
-    return this.#error === null;
+    return !this.#failed;
   }
 
   match({ ok, fail }) {
-    if (this.#error !== null) return fail(this.#error);
+    if (this.#failed) return fail(this.#error);
     return ok(this.#value);
   }
 
   [Symbol.toPrimitive]() {
-    return this.#error === null;
+    return !this.#failed;
   }
 
   unwrap(defaultValue = NO_DEFAULT) {
-    if (this.#error === null) return this.#value;
+    if (!this.#failed) return this.#value;
     if (defaultValue === NO_DEFAULT) throw this.#error;
     return defaultValue;
   }
 
   map(fn) {
-    if (this.#error !== null) return this;
+    if (this.#failed) return this;
     return Result.from(() => fn(this.#value));
   }
 }
 
 // semaphore.js
 
+const isPositiveInt = (value) => Number.isSafeInteger(value) && value > 0;
+
+const isNonNegativeInt = (value) => Number.isSafeInteger(value) && value >= 0;
+
+const isNonNegativeTime = (value) =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
 class Semaphore {
   constructor({ concurrency, size = 0, timeout = 0 }) {
+    if (!isPositiveInt(concurrency)) {
+      throw new TypeError(
+        'Semaphore concurrency must be a positive safe integer',
+      );
+    }
+    if (!isNonNegativeInt(size)) {
+      throw new TypeError('Semaphore size must be a nonnegative safe integer');
+    }
+    if (!isNonNegativeTime(timeout)) {
+      throw new TypeError('Semaphore timeout must be a finite number >= 0');
+    }
     this.concurrency = concurrency;
     this.counter = concurrency;
     this.timeout = timeout;
@@ -1086,17 +1311,23 @@ class Semaphore {
     return new Promise((resolve, reject) => {
       if (this.counter > 0) {
         this.counter--;
-        return void resolve();
+        resolve();
+        return;
       }
       if (this.queue.length >= this.size) {
-        return void reject(new Error('Semaphore queue is full'));
+        reject(new Error('Semaphore queue is full'));
+        return;
       }
-      const waiting = { resolve, timer: null };
+      const waiting = { resolve, reject, timer: null, settled: false };
       if (this.timeout > 0) {
         waiting.timer = setTimeout(() => {
+          if (waiting.settled) return;
           const position = this.queue.indexOf(waiting);
+          if (position === -1) return;
           this.queue.splice(position, 1);
-          reject(new Error('Semaphore timeout'));
+          waiting.settled = true;
+          waiting.timer = null;
+          waiting.reject(new Error('Semaphore timeout'));
         }, this.timeout);
       }
       this.queue.push(waiting);
@@ -1104,13 +1335,21 @@ class Semaphore {
   }
 
   leave() {
-    if (this.queue.length === 0) {
-      this.counter++;
+    if (this.queue.length > 0) {
+      const waiting = this.queue.shift();
+      if (waiting.timer !== null) {
+        clearTimeout(waiting.timer);
+        waiting.timer = null;
+      }
+      if (waiting.settled) return;
+      waiting.settled = true;
+      waiting.resolve();
       return;
     }
-    const { resolve, timer } = this.queue.shift();
-    clearTimeout(timer);
-    resolve();
+    if (this.counter >= this.concurrency) {
+      throw new Error('Semaphore over-release');
+    }
+    this.counter++;
   }
 }
 
@@ -1240,7 +1479,10 @@ class CircularBuffer {
     const mask = buffer.length - 1;
     const head = this.#head;
     for (let i = 0; i < this.#size; i++) {
-      if (buffer[(head + i) & mask] === value) return true;
+      const item = buffer[(head + i) & mask];
+      const same = item === value;
+      const bothNaN = Number.isNaN(item) && Number.isNaN(value);
+      if (same || bothNaN) return true;
     }
     return false;
   }
@@ -1257,14 +1499,15 @@ class CircularBuffer {
     return true;
   }
 
-  reduce(fn, acc) {
+  reduce(fn, ...rest) {
     const size = this.#size;
     const buffer = this.#buffer;
     const mask = buffer.length - 1;
     const head = this.#head;
+    const hasInitial = rest.length > 0;
     let index = 0;
-    let result = acc;
-    if (acc === undefined) {
+    let result = hasInitial ? rest[0] : undefined;
+    if (!hasInitial) {
       if (size === 0) throw new TypeError('CircularBuffer is empty');
       result = buffer[head];
       index = 1;
@@ -1355,8 +1598,9 @@ class Deque {
     return this.#buffer.every(fn);
   }
 
-  reduce(fn, acc) {
-    return this.#buffer.reduce(fn, acc);
+  reduce(fn, ...rest) {
+    if (rest.length === 0) return this.#buffer.reduce(fn);
+    return this.#buffer.reduce(fn, rest[0]);
   }
 
   clear() {
@@ -1459,8 +1703,9 @@ class Stack {
     return this.#buffer.every(fn);
   }
 
-  reduce(fn, acc) {
-    return this.#buffer.reduce(fn, acc);
+  reduce(fn, ...rest) {
+    if (rest.length === 0) return this.#buffer.reduce(fn);
+    return this.#buffer.reduce(fn, rest[0]);
   }
 
   clear() {
@@ -2380,12 +2625,13 @@ class ConsList {
     return true;
   }
 
-  reduce(fn, acc) {
+  reduce(fn, ...rest) {
     const size = this.#size;
     let current = this;
+    const hasInitial = rest.length > 0;
     let index = 0;
-    let result = acc;
-    if (acc === undefined) {
+    let result = hasInitial ? rest[0] : undefined;
+    if (!hasInitial) {
       if (size === 0) throw new TypeError('ConsList is empty');
       result = current.#value;
       current = current.#next;

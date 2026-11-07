@@ -1,5 +1,7 @@
 'use strict';
 
+const { spawnSync } = require('node:child_process');
+const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert');
 
@@ -225,4 +227,124 @@ test('Async: debounce resets quiet period', async () => {
   await delay(30);
   assert.deepStrictEqual(calls, [[2]]);
   cancel();
+});
+
+const countSignal = () => {
+  const listeners = [];
+  return {
+    aborted: false,
+    adds: 0,
+    removes: 0,
+    addEventListener(name, fn) {
+      if (name !== 'abort') return;
+      this.adds++;
+      listeners.push(fn);
+    },
+    removeEventListener(name, fn) {
+      if (name !== 'abort') return;
+      this.removes++;
+      const index = listeners.indexOf(fn);
+      if (index !== -1) listeners.splice(index, 1);
+    },
+    abort() {
+      this.aborted = true;
+      const pending = listeners.slice();
+      for (let i = 0; i < pending.length; i++) pending[i]();
+    },
+    listenerCount() {
+      return listeners.length;
+    },
+  };
+};
+
+test('Async: timeoutify fulfills value', async () => {
+  assert.strictEqual(await timeoutify(Promise.resolve(42), 100), 42);
+});
+
+test('Async: timeoutify returns original rejection', async () => {
+  const sentinel = new Error('sentinel');
+  await assert.rejects(timeoutify(Promise.reject(sentinel), 100), (error) => {
+    assert.strictEqual(error, sentinel);
+    return true;
+  });
+});
+
+test('Async: timeoutify reports ETIMEOUT', async (t) => {
+  t.mock.timers.enable(['setTimeout']);
+  const pending = timeoutify(new Promise(() => {}), 20);
+  const captured = pending.then(
+    () => null,
+    (error) => error,
+  );
+  t.mock.timers.tick(20);
+  const error = await captured;
+  assert.strictEqual(error.code, 'ETIMEOUT');
+  assert.strictEqual(error.message, 'Timeout of 20ms reached');
+  t.mock.timers.reset();
+});
+
+test('Async: timeoutify settlement wins race', async (t) => {
+  t.mock.timers.enable(['setTimeout']);
+  let settled = 0;
+  const wrapped = timeoutify(Promise.resolve(7), 10);
+  wrapped.then(
+    () => {
+      settled++;
+    },
+    () => {
+      settled++;
+    },
+  );
+  assert.strictEqual(await wrapped, 7);
+  t.mock.timers.tick(1000);
+  await Promise.resolve();
+  assert.strictEqual(settled, 1);
+  t.mock.timers.reset();
+});
+
+test('Async: timeoutify no unhandledRejection', () => {
+  const fixture = path.join(__dirname, '../fixtures/timeoutify-rejection.js');
+  const result = spawnSync(
+    process.execPath,
+    ['--unhandled-rejections=strict', fixture],
+    { encoding: 'utf8' },
+  );
+  assert.strictEqual(result.status, 0);
+  assert.strictEqual(result.stderr, '');
+});
+
+test('Async: delay abort and timeout abort remove listeners', async (t) => {
+  t.mock.timers.enable(['setTimeout']);
+  const already = countSignal();
+  already.aborted = true;
+  await assert.rejects(delay(10, already), { name: 'AbortError' });
+  assert.strictEqual(already.adds, 0);
+
+  const aborted = countSignal();
+  const aborting = delay(100, aborted);
+  const abortResult = aborting.then(
+    () => null,
+    (error) => error,
+  );
+  aborted.abort();
+  assert.strictEqual((await abortResult).name, 'AbortError');
+  assert.strictEqual(aborted.listenerCount(), 0);
+
+  const elapsed = countSignal();
+  const done = delay(10, elapsed);
+  t.mock.timers.tick(10);
+  await done;
+  assert.strictEqual(elapsed.listenerCount(), 0);
+  elapsed.abort();
+  await Promise.resolve();
+
+  const timedOut = countSignal();
+  const timeoutResult = timeout(10, timedOut).then(
+    () => null,
+    (error) => error,
+  );
+  t.mock.timers.tick(10);
+  assert.strictEqual((await timeoutResult).code, 'ETIMEOUT');
+  assert.strictEqual(timedOut.listenerCount(), 0);
+  t.mock.timers.reset();
 });

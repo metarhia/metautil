@@ -267,3 +267,34 @@ test('Object: isInstanceOf', () => {
   assert.strictEqual(metautil.isInstanceOf(regex, 'RegExp'), true);
   assert.strictEqual(metautil.isInstanceOf(regex, 'Object'), false);
 });
+
+test('Objects: flatObject undefined own collision', () => {
+  const source = {
+    name: { first: 'x' },
+    nameFirst: undefined,
+  };
+  assert.throws(
+    () => metautil.flatObject(source),
+    new Error('Can not combine keys: key "nameFirst" already exists'),
+  );
+});
+
+test('Objects: unflatObject prototype-safe', () => {
+  const before = Object.prototype.constructor;
+  const result = metautil.unflatObject({ constructorX: 'v' }, ['constructor']);
+  assert.strictEqual(Object.prototype.constructor, before);
+  assert.strictEqual(Object.getPrototypeOf(result), Object.prototype);
+  const descriptor = Object.getOwnPropertyDescriptor(result, 'constructor');
+  assert.deepStrictEqual(descriptor.value, { x: 'v' });
+});
+
+test('Objects: safe __proto__ own keys', () => {
+  const payload = { a: 1 };
+  const source = Object.fromEntries([['__proto__', payload]]);
+  const result = metautil.unflatObject(source, ['name']);
+  assert.strictEqual(Object.getPrototypeOf(result), Object.prototype);
+  assert.strictEqual(Object.hasOwn(result, '__proto__'), true);
+  const descriptor = Object.getOwnPropertyDescriptor(result, '__proto__');
+  assert.strictEqual(descriptor.value, payload);
+  assert.strictEqual({}.a, undefined);
+});

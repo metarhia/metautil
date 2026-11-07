@@ -1,5 +1,7 @@
 'use strict';
 
+const crypto = require('node:crypto');
+const fs = require('node:fs');
 const test = require('node:test');
 const assert = require('node:assert');
 const fsp = require('node:fs').promises;
@@ -180,3 +182,54 @@ metatests.case(
     ],
   },
 );
+
+test('Node: validateToken short input is false', () => {
+  const samples = ['', 'a', 'ab', 'abc'];
+  for (let i = 0; i < samples.length; i++) {
+    assert.strictEqual(metautil.validateToken('secret', samples[i]), false);
+  }
+});
+
+test('Node: legacy generateToken/validateToken round trip', () => {
+  const alphabet = 'ABCDE';
+  const token = metautil.generateToken('secret', alphabet, 12);
+  assert.strictEqual(token.length, 12);
+  assert.strictEqual(metautil.validateToken('secret', token), true);
+  const last = token[token.length - 1];
+  const replacement = last === '0' ? '1' : '0';
+  const broken = token.slice(0, -1) + replacement;
+  assert.strictEqual(metautil.validateToken('secret', broken), false);
+});
+
+test('Node: malformed scrypt params rejected before work', (t) => {
+  let called = false;
+  t.mock.method(crypto, 'scrypt', () => {
+    called = true;
+  });
+  const samples = [
+    '$scrypt$N=999999999,r=8,p=1,maxmem=67108864$YQ$YQ',
+    '$scrypt$N=32768,r=8,p=-1,maxmem=67108864$YQ$YQ',
+    '$scrypt$N=32768,r=8,p=1,maxmem=67108864$YQ$',
+  ];
+  for (let i = 0; i < samples.length; i++) {
+    assert.throws(
+      () => metautil.validatePassword('password', samples[i]),
+      /Invalid scrypt parameters/,
+    );
+  }
+  assert.strictEqual(called, false);
+});
+
+test('Node: X509 cert with no SAN', () => {
+  const names = metautil.getX509names({ subject: 'CN=localhost' });
+  assert.deepStrictEqual(names, ['localhost']);
+});
+
+test('Node: filesystem EACCES propagated', async (t) => {
+  t.mock.method(fs.promises, 'stat', async () => {
+    const error = new Error('denied');
+    error.code = 'EACCES';
+    throw error;
+  });
+  await assert.rejects(metautil.exists('./whatever'), { code: 'EACCES' });
+});
