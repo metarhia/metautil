@@ -2,6 +2,7 @@
 
 ## [Unreleased][unreleased]
 
+- Fixed `EventIterator` to buffer events and resolve concurrent `next()` calls with successive values
 - Extended `UnrolledList` with `peek`, `isEmpty`, `clear`
 - Extended `UnrolledList` with `fromArray`
 - Added `Result.match` and number/string coercion via `Symbol.toPrimitive`

@@ -324,3 +324,25 @@ test('Emitter once with max listeners error', () => {
   );
   assert.strictEqual(ee.listenerCount(eventName), 3);
 });
+
+test('Emitter.toAsyncIterable buffers events and resolves concurrent next() in order', async () => {
+  const ee = new metautil.Emitter();
+  const iterator = ee.toAsyncIterable('eventN')[Symbol.asyncIterator]();
+
+  await ee.emit('eventN', 'buffered');
+  const first = await iterator.next();
+  assert.deepStrictEqual(first, { value: 'buffered', done: false });
+
+  const p1 = iterator.next();
+  const p2 = iterator.next();
+  const p3 = iterator.next();
+  await ee.emit('eventN', 1);
+  await ee.emit('eventN', 2);
+  await ee.emit('eventN', 3);
+  assert.deepStrictEqual(await p1, { value: 1, done: false });
+  assert.deepStrictEqual(await p2, { value: 2, done: false });
+  assert.deepStrictEqual(await p3, { value: 3, done: false });
+
+  await iterator.return();
+  assert.strictEqual(ee.listenerCount('eventN'), 0);
+});
