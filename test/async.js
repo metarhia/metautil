@@ -24,19 +24,19 @@ test('Async: Abortable timeout', async () => {
   setTimeout(() => {
     ac.abort();
   }, 10);
-  await assert.rejects(timeout(100, ac.signal), {
-    name: 'AbortError',
-    message: 'Timeout aborted',
-  });
+  await assert.rejects(
+    timeout(100, ac.signal),
+    (err) => err === ac.signal.reason,
+  );
 });
 
 test('Async: Already aborted timeout', async () => {
   const ac = new AbortController();
   ac.abort();
-  await assert.rejects(timeout(100, ac.signal), {
-    name: 'AbortError',
-    message: 'Timeout aborted',
-  });
+  await assert.rejects(
+    timeout(100, ac.signal),
+    (err) => err === ac.signal.reason,
+  );
 });
 
 test('Async: Abortable delay', async () => {
@@ -45,19 +45,28 @@ test('Async: Abortable delay', async () => {
   setTimeout(() => {
     ac.abort();
   }, 10);
-  await assert.rejects(delay(100, ac.signal), {
-    name: 'AbortError',
-    message: 'Delay aborted',
-  });
+  await assert.rejects(
+    delay(100, ac.signal),
+    (err) => err === ac.signal.reason,
+  );
 });
 
 test('Async: Already aborted delay', async () => {
   const ac = new AbortController();
   ac.abort();
-  await assert.rejects(delay(100, ac.signal), {
-    name: 'AbortError',
-    message: 'Delay aborted',
-  });
+  await assert.rejects(
+    delay(100, ac.signal),
+    (err) => err === ac.signal.reason,
+  );
+});
+
+test('Async: cancellation preserves the original reason', async () => {
+  const ac = new AbortController();
+  const reason = new Error('Collector failed');
+  const pending = delay(1000, ac.signal);
+  ac.abort(reason);
+  await assert.rejects(pending, (error) => error === reason);
+  await assert.rejects(timeout(1000, ac.signal), (error) => error === reason);
 });
 
 test('Async: timeoutify', async () => {
@@ -233,6 +242,7 @@ const countSignal = () => {
   const listeners = [];
   return {
     aborted: false,
+    reason: new DOMException('Stopped', 'AbortError'),
     adds: 0,
     removes: 0,
     addEventListener(name, fn) {
@@ -347,4 +357,43 @@ test('Async: delay abort and timeout abort remove listeners', async (t) => {
   assert.strictEqual((await timeoutResult).code, 'ETIMEOUT');
   assert.strictEqual(timedOut.listenerCount(), 0);
   t.mock.timers.reset();
+});
+
+test('Async: throttle queues calls made inside the callback', (t) => {
+  t.mock.timers.enable(['setTimeout']);
+  const calls = [];
+  const control = throttle((value) => {
+    calls.push(value);
+    if (value === 1) control.fn(2);
+    else control.cancel();
+  }, 10);
+  control.fn(1);
+  assert.deepStrictEqual(calls, [1]);
+  t.mock.timers.tick(10);
+  assert.deepStrictEqual(calls, [1, 2]);
+  control.fn(3);
+  assert.deepStrictEqual(calls, [1, 2, 3]);
+});
+
+test('Async: debounce preserves new work scheduled by the callback', (t) => {
+  t.mock.timers.enable(['setTimeout']);
+  const calls = [];
+  const control = debounce((value) => {
+    calls.push(value);
+    if (value === 1) control.fn(2);
+  }, 10);
+  control.fn(1);
+  control.flush();
+  assert.deepStrictEqual(calls, [1]);
+  t.mock.timers.tick(10);
+  assert.deepStrictEqual(calls, [1, 2]);
+});
+
+test('Async: timeoutify handles a throwing then getter', async () => {
+  const source = {
+    get then() {
+      throw new Error('Bad source');
+    },
+  };
+  await assert.rejects(timeoutify(source, 20), /Bad source/);
 });

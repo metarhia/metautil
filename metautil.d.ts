@@ -11,26 +11,26 @@ type Headers = Record<string, string>;
 export const toBool: [() => boolean, () => boolean];
 export function timeout(msec: number, signal?: AbortSignal): Promise<void>;
 export function delay(msec: number, signal?: AbortSignal): Promise<void>;
-export function timeoutify(
-  promise: Promise<unknown>,
+export function timeoutify<T>(
+  promise: PromiseLike<T>,
   msec: number,
-): Promise<unknown>;
+): Promise<T>;
 
-export interface LimitControl {
-  fn: (...args: Array<unknown>) => void;
+export interface LimitControl<Args extends unknown[] = unknown[]> {
+  fn: (...args: Args) => void;
   cancel: () => void;
   flush: () => void;
 }
 
-export function throttle(
-  fn: (...args: Array<unknown>) => unknown,
+export function throttle<Args extends unknown[]>(
+  fn: (...args: Args) => unknown,
   msec: number,
-): LimitControl;
+): LimitControl<Args>;
 
-export function debounce(
-  fn: (...args: Array<unknown>) => unknown,
+export function debounce<Args extends unknown[]>(
+  fn: (...args: Args) => unknown,
   msec: number,
-): LimitControl;
+): LimitControl<Args>;
 
 // Submodule: crypto
 
@@ -509,84 +509,101 @@ export class Trie<T = boolean> {
 
 // Submodule: collector
 
-export interface CollectorOptions {
+type DataKey<T> = Extract<keyof T, string>;
+type Validator<T> = (data: T) => void | PromiseLike<void>;
+
+export interface CollectorOptions<T extends object = Dictionary> {
   exact?: boolean;
-  defaults?: object;
+  defaults?: Partial<T>;
   timeout?: number;
   reassign?: boolean;
-  validate?: (data: Record<string, unknown>) => unknown;
+  validate?: Validator<T>;
 }
 
-type AsyncFunction = (...args: Array<unknown>) => Promise<unknown>;
-
-export class Collector {
-  done: boolean;
-  data: Dictionary;
-  keys: Array<string>;
-  count: number;
+export class Collector<
+  T extends object = Dictionary,
+> implements PromiseLike<T> {
+  readonly done: boolean;
+  readonly data: Partial<T>;
+  readonly keys: DataKey<T>[];
+  readonly count: number;
   exact: boolean;
-  timeout: number;
-  defaults: object;
+  readonly timeout: number;
+  defaults: Partial<T>;
   reassign: boolean;
-  validate: ((data: Record<string, unknown>) => unknown) | null;
-  signal: AbortSignal;
-  constructor(keys: Array<string>, options?: CollectorOptions);
-  set(key: string, value: unknown): void;
-  wait(
-    key: string,
-    fn: AsyncFunction | Promise<unknown>,
-    ...args: Array<unknown>
+  validate: Validator<T> | null;
+  readonly signal: AbortSignal;
+  constructor(
+    keys: readonly DataKey<T>[],
+    options?: CollectorOptions<NoInfer<T>>,
+  );
+  set<K extends DataKey<T>>(key: K, value: T[K]): void;
+  wait<K extends DataKey<T>>(key: K, promise: PromiseLike<T[K]>): void;
+  wait<K extends DataKey<T>, Args extends unknown[]>(
+    key: K,
+    fn: (...args: Args) => PromiseLike<T[K]>,
+    ...args: Args
   ): void;
-  take(key: string, fn: Function, ...args: Array<unknown>): void;
-  collect(sources: Record<string, Collector>): void;
-  fail(error: Error): void;
-  abort(): void;
-  then(onFulfilled: Function, onRejected?: Function): Promise<unknown>;
+  take<K extends DataKey<T>, Args extends unknown[]>(
+    key: K,
+    fn: (...args: [...Args, (error: unknown, value: T[K]) => void]) => void,
+    ...args: Args
+  ): void;
+  collect(sources: { [K in keyof T]?: PromiseLike<T[K]> }): void;
+  fail(error: unknown): void;
+  abort(reason?: unknown): void;
+  then<R = T, E = never>(
+    onFulfilled?: ((value: T) => R | PromiseLike<R>) | null,
+    onRejected?: ((reason: unknown) => E | PromiseLike<E>) | null,
+  ): Promise<R | E>;
 }
 
-export function collect(
-  keys: Array<string>,
-  options?: CollectorOptions,
-): Collector;
+export function collect<T extends object = Dictionary>(
+  keys: readonly DataKey<T>[],
+  options?: CollectorOptions<NoInfer<T>>,
+): Collector<T>;
 
 // Submodule: Events
 
-type Listener = (data: unknown) => void;
-type EventName = PropertyKey;
+type Listener<T> = (data: T) => void;
 
-interface EventResolver {
-  resolve: (value: unknown) => void;
-  reject: (reason?: unknown) => void;
+interface EventIterator<T> extends AsyncIterableIterator<T> {
+  return(): Promise<IteratorResult<T>>;
+  throw(error?: unknown): Promise<IteratorResult<T>>;
 }
 
-declare class EventIterator implements AsyncIterator<unknown> {
-  constructor(emitter: Emitter, eventName: EventName);
-
-  next(): Promise<IteratorResult<unknown>>;
-  return(): Promise<IteratorResult<unknown>>;
-  throw(): Promise<IteratorResult<unknown>>;
+interface EventIterable<T> extends AsyncIterable<T> {
+  [Symbol.asyncIterator](): EventIterator<T>;
 }
 
-declare class EventIterable implements AsyncIterable<unknown> {
-  constructor(emitter: Emitter, eventName: EventName);
-  [Symbol.asyncIterator](): EventIterator;
-}
-
-export class Emitter {
+export class Emitter<Events extends object = Record<PropertyKey, unknown>> {
   constructor(options?: { maxListeners?: number });
 
-  emit(eventName: EventName, data: unknown): Promise<void>;
-  on(eventName: EventName, listener: Listener): void;
-  once(eventName: EventName, listener: Listener): void;
-  off(eventName: EventName, listener?: Listener): void;
+  emit<K extends keyof Events>(
+    eventName: K,
+    ...args: undefined extends Events[K]
+      ? [data?: Events[K]]
+      : [data: Events[K]]
+  ): Promise<void>;
+  on<K extends keyof Events>(eventName: K, listener: Listener<Events[K]>): void;
+  once<K extends keyof Events>(
+    eventName: K,
+    listener: Listener<Events[K]>,
+  ): void;
+  off<K extends keyof Events>(
+    eventName: K,
+    listener?: Listener<Events[K]>,
+  ): void;
 
-  toPromise(eventName: EventName): Promise<unknown>;
-  toAsyncIterable(eventName: EventName): AsyncIterable<unknown>;
+  toPromise<K extends keyof Events>(eventName: K): Promise<Events[K]>;
+  toAsyncIterable<K extends keyof Events>(
+    eventName: K,
+  ): EventIterable<Events[K]>;
 
-  clear(eventName?: EventName): void;
-  listeners(eventName: EventName): Listener[];
-  listenerCount(eventName: EventName): number;
-  eventNames(): EventName[];
+  clear(eventName?: keyof Events): void;
+  listeners<K extends keyof Events>(eventName: K): Listener<Events[K]>[];
+  listenerCount(eventName: keyof Events): number;
+  eventNames(): (keyof Events)[];
 }
 
 // Submodule: struct

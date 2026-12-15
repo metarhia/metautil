@@ -299,6 +299,146 @@ test('Collector: validate scheme(invalid)', async () => {
   await assert.rejects(async () => dc, { message: 'Schema validate error' });
 });
 
+test('Collector: validate failure aborts signal', async () => {
+  const reason = new Error('Invalid data');
+  const validate = () => {
+    throw reason;
+  };
+  const dc = collect(['a'], { validate });
+  let aborted = 0;
+  dc.signal.addEventListener('abort', () => {
+    aborted++;
+  });
+  dc.set('a', 1);
+  assert.strictEqual(aborted, 1);
+  assert.strictEqual(dc.signal.aborted, true);
+  assert.strictEqual(dc.signal.reason, reason);
+  await assert.rejects(async () => dc, { message: 'Invalid data' });
+});
+
+test('Collector: thrown values are preserved even when nullish', async () => {
+  for (const reason of [null, undefined, false, 0]) {
+    const dc = collect(['a'], {
+      validate() {
+        throw reason;
+      },
+    });
+    const pending = dc.then();
+    dc.set('a', 1);
+    assert.strictEqual(dc.signal.aborted, true);
+    const results = await Promise.allSettled([pending, dc]);
+    for (const result of results) {
+      assert.strictEqual(result.status, 'rejected');
+      assert.strictEqual(result.reason, reason);
+    }
+  }
+});
+
+test('Collector: expected keys are a snapshot', async () => {
+  const keys = ['a', 'b'];
+  const dc = collect(keys);
+  keys.pop();
+  dc.keys.push('extra');
+  dc.set('a', 1);
+  assert.strictEqual(dc.done, false);
+  dc.set('b', 2);
+  assert.deepStrictEqual(await dc, { a: 1, b: 2 });
+});
+
+test('Collector: subscribers wait for one validation', async () => {
+  let nested;
+  let calls = 0;
+  const dc = collect(['a'], {
+    async validate() {
+      calls++;
+      nested = dc.then();
+      await Promise.resolve();
+      throw new Error('Invalid');
+    },
+  });
+  dc.set('a', 1);
+  dc.set('a', 2);
+  assert.strictEqual(dc.done, false);
+  await Promise.all(
+    [dc, nested].map(async (value) => {
+      await assert.rejects(async () => value, /Invalid/);
+    }),
+  );
+  assert.strictEqual(dc.done, true);
+  assert.strictEqual(calls, 1);
+});
+
+test('Collector: async validation also applies to empty keys', async () => {
+  let validated = false;
+  const dc = collect([], {
+    async validate() {
+      await Promise.resolve();
+      validated = true;
+    },
+  });
+  assert.deepStrictEqual(await dc, {});
+  assert.strictEqual(validated, true);
+});
+
+test('Collector: timeout wins before notifying abort listeners', async (t) => {
+  t.mock.timers.enable(['setTimeout']);
+  const dc = collect(['a'], { timeout: 5 });
+  dc.signal.addEventListener('abort', () => dc.set('a', 'late'));
+  t.mock.timers.tick(5);
+  await assert.rejects(dc.then(), { name: 'TimeoutError' });
+  assert.deepStrictEqual(dc.data, {});
+});
+
+test('Collector: timeout covers async validation', async (t) => {
+  t.mock.timers.enable(['setTimeout']);
+  const dc = collect(['a'], { timeout: 5, validate: () => Promise.resolve() });
+  dc.set('a', 1);
+  t.mock.timers.tick(5);
+  await assert.rejects(dc.then(), { name: 'TimeoutError' });
+  await assert.rejects(dc.then(), (error) => error === dc.signal.reason);
+});
+
+test('Collector: abort propagates its reason to all consumers', async () => {
+  const dc = collect(['a']);
+  const reason = new Error('Stopped');
+  dc.abort(reason);
+  dc.fail(new Error('Late failure'));
+  await assert.rejects(dc.then(), (error) => error === reason);
+  assert.strictEqual(dc.signal.reason, reason);
+});
+
+test('Collector: a callable then key cannot stall completion', async () => {
+  const dc = collect(['then']);
+  dc.set('then', () => {});
+  await assert.rejects(dc.then(), TypeError);
+});
+
+test('Collector: thenables settle once and may throw', async () => {
+  const dc = collect(['a', 'b']);
+  dc.wait('a', {
+    then(resolve, reject) {
+      resolve(1);
+      reject(new Error('Late'));
+    },
+  });
+  dc.wait('b', Promise.resolve(2));
+  assert.deepStrictEqual(await dc, { a: 1, b: 2 });
+  const failed = collect(['a']);
+  failed.wait('a', {
+    get then() {
+      throw new Error('Bad source');
+    },
+  });
+  await assert.rejects(failed.then(), /Bad source/);
+});
+
+test('Collector: successful validate does not abort signal', async () => {
+  const dc = collect(['a'], { validate: () => {} });
+  dc.set('a', 1);
+  assert.deepStrictEqual(await dc, { a: 1 });
+  assert.strictEqual(dc.signal.aborted, false);
+});
+
 test('Collector: three simultaneous awaits share completion', async () => {
   const collector = collect(['a']);
   const pending = Promise.all([
