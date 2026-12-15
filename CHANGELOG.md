@@ -6,6 +6,8 @@
 
 - Node supports named imports of the public CommonJS API. Browser exports
   exclude internal helpers, including `UnrolledNode` and `NodePool`.
+- `UnrolledList` adds iteration, `toArray` and `includes`. It checks node and
+  pool sizes and allocates nodes on demand.
 - `projection` and `serializeArguments` preserve own `__proto__` fields.
 
 ### Other changes
@@ -23,6 +25,9 @@ different reason:
   checksum instead of throwing
 - `CircularBuffer.reduce` / `ConsList.reduce` treat an explicit `undefined`
   initial value as present, matching `Array.prototype.reduce`
+- `List.reduce` without an initial value seeds from the first element and
+  throws `TypeError` on an empty list, like `CircularBuffer` / `ConsList`.
+  It used to start from `undefined`
 
 - `timeoutify` clears its timer on fulfillment, rejection, and timeout
   without an unhandled rejection. It does not cancel the original operation
@@ -44,7 +49,10 @@ different reason:
   SAN. `statOrNull` propagates errors other than `ENOENT` and `ENOTDIR`
 - `parseCookies` keeps `=` inside a value. `flatObject` / `unflatObject`
   do not write inherited prototypes
-- `CircularBuffer.includes` uses SameValueZero, so it finds `NaN`
+- `includes` on `CircularBuffer`, `Queue`, `Deque`, `Stack`, `List`, and
+  `ConsList` uses SameValueZero like `Array.prototype.includes`, so it finds
+  `NaN`. `indexOf`, `lastIndexOf`, `member`, `remove`, and `replace` stay
+  strict `===`
 - Extended `UnrolledList` with `peek`, `isEmpty`, `clear`
 - Extended `UnrolledList` with `fromArray`
 - Added `Result.match` and number/string coercion via `Symbol.toPrimitive`

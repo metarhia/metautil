@@ -451,7 +451,7 @@ that own their own head, tail, and size.
 `ConsList` is an immutable cons-list ADT with structural sharing.
 `Trie` is a prefix tree for string keys with optional associated values.
 `UnrolledList` is a specialized high-throughput FIFO backed by pooled
-unrolled nodes. `UnrolledQueue` is the Queue-compatible facade over it.
+unrolled nodes. It implements the same FIFO operations as `Queue`.
 
 | Class            | ADT            | Backed by        | Ends | Index |
 | ---------------- | -------------- | ---------------- | ---- | ----- |
@@ -460,7 +460,6 @@ unrolled nodes. `UnrolledQueue` is the Queue-compatible facade over it.
 | `Queue`          | FIFO           | `CircularBuffer` | O(1) | —     |
 | `Stack`          | LIFO           | `CircularBuffer` | O(1) | —     |
 | `UnrolledList`   | FIFO           | pooled unrolled  | O(1) | —     |
-| `UnrolledQueue`  | FIFO           | `UnrolledList`   | O(1) | —     |
 | `List`           | sequence       | `ListNode`       | O(1) | O(n)  |
 | `ConsList`       | immutable cons | shared nodes     | O(1) | O(n)  |
 | `Trie`           | prefix map     | character nodes  | —    | —     |
@@ -494,7 +493,8 @@ at zero copy cost (inspired by LISP cons cells).
   (`empty` → `{ value: undefined, tail: empty }`); inverse of `cons`
 - `equals(other: ConsList<T>): boolean` — structural equality (`===` on
   elements; non-`ConsList` → `false`; same reference short-circuits)
-- `includes(value: T): boolean` — O(n), whether `value` appears (`===`)
+- `includes(value: T): boolean` — O(n), whether `value` appears
+  (SameValueZero like `Array.prototype.includes`, so `NaN` is found)
 - `member(value: T): ConsList<T>` — O(n), first suffix whose head `===`
   `value` (shared node), or `empty` if missing; e.g.
   `of(1, 2, 3).member(2)` → `[2, 3]`
@@ -685,7 +685,8 @@ does not expose nodes. Indexes and counts must be integers
 
 **Search / compare**
 
-- `includes(value: T): boolean` — strict `===` (`NaN` → `false`)
+- `includes(value: T): boolean` — SameValueZero like
+  `Array.prototype.includes` (`NaN` → `true`)
 - `indexOf(value: T): number` — strict `===` (`NaN` → `-1`)
 - `lastIndexOf(value: T): number` — strict `===`
 
@@ -707,6 +708,8 @@ does not expose nodes. Indexes and counts must be integers
 - `map<U>(fn: (value: T, index: number) => U): List<U>`
 - `flatMap<U>(fn: (value: T) => Iterable<U>): List<U>`
 - `filter(fn: (value: T, index: number) => unknown): List<T>`
+- `reduce(fn: (acc: T, value: T, index: number) => T): T` — seeds from
+  the first element; throws `TypeError` on an empty list
 - `reduce<U>(fn: (acc: U, value: T, index: number) => U, initial: U): U`
 - `some(fn: (value: T, index: number) => unknown): boolean`
 - `every(fn: (value: T, index: number) => unknown): boolean`
@@ -872,13 +875,13 @@ console.log(order); // [1, 2, 3, 4]
 ## Class `UnrolledList`
 
 High-throughput FIFO queue backed by a singly-linked chain of fixed-size
-array nodes, with an internal pool that reuses drained nodes. Engine for
-`UnrolledQueue`. Prefer this over `CircularBuffer` when enqueue/dequeue
-volume is high and you do not need index access or ops at both ends.
+array nodes. Nodes are allocated on demand and reused after draining.
+Iteration, `includes` and `toArray` visit the live items in FIFO order.
+`includes` finds `NaN` using SameValueZero.
 
 - `constructor(options?: UnrolledListOptions)`
-  - `options.nodeSize?: number` — items per node (default `1024`)
-  - `options.poolSize?: number` — max pooled drained nodes (default `2`)
+  - `options.nodeSize?: number` — positive integer items per node (default `1024`)
+  - `options.poolSize?: number` — nonnegative integer limit on cached nodes (default `2`)
 - `static fromArray<T>(values: Array<T>, options?: UnrolledListOptions): UnrolledList<T>`
 - `enqueue(item: T): void` — append at the write end
 - `dequeue(): T | undefined` — remove and return from the read end
@@ -919,32 +922,12 @@ const drain = () => {
 };
 ```
 
-## Class `UnrolledQueue`
-
-FIFO facade over `UnrolledList` with the same contract as `Queue`
-(`enqueue` / `dequeue` / `peek`, Array interop). Prefer this over
-`Queue` when enqueue/dequeue volume is high and you do not need index
-access. Pass `UnrolledListOptions` to tune chunk and pool size.
-
-- `constructor(options?: UnrolledListOptions)`
-- `static fromArray<T>(values: Array<T>, options?: UnrolledListOptions): UnrolledQueue<T>`
-- `enqueue(value: T): void` — appends at the back
-- `dequeue(): T | undefined` — removes and returns the front
-- `peek(): T | undefined` — front element, does not remove
-- `isEmpty(): boolean`
-- `includes(value: T): boolean`
-- `clear(): void`
-- `toArray(): Array<T>`
-- `[Symbol.iterator](): IterableIterator<T>` — delegates to `UnrolledList`
-- `size: number`
+The list is iterable even when the first node is partly consumed.
 
 ```js
-const queue = new UnrolledQueue({ nodeSize: 64 });
-queue.enqueue('a');
-queue.enqueue('b');
-console.log(queue.peek()); // 'a'
-console.log(queue.dequeue()); // 'a'
-console.log(queue.toArray()); // ['b']
+const queue = UnrolledList.fromArray([1, 2, 3], { nodeSize: 2 });
+queue.dequeue();
+console.log([...queue]); // [2, 3]
 ```
 
 ## Class `Stack`

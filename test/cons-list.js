@@ -167,6 +167,13 @@ test('ConsList: includes', () => {
   assert.strictEqual(ConsList.of(0).includes(0), true);
 });
 
+test('ConsList: includes uses SameValueZero, member stays strict', () => {
+  assert.strictEqual(ConsList.of(1, NaN).includes(NaN), true);
+  assert.strictEqual(ConsList.of(1, 2).includes(NaN), false);
+  assert.strictEqual(ConsList.of(0).includes(-0), true);
+  assert.strictEqual(ConsList.of(NaN).member(NaN), ConsList.empty);
+});
+
 test('ConsList: member', () => {
   const list = ConsList.of(1, 2, 3, 2);
   const found = list.member(2);

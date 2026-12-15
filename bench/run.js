@@ -14,6 +14,7 @@ const cases = [
   ...require('./cases/semaphore.js'),
   ...require('./cases/pool.js'),
   ...require('./cases/structures.js'),
+  ...require('./cases/list.js'),
   ...require('./cases/struct.js'),
 ];
 

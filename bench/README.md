@@ -30,7 +30,9 @@ sink: 1
 
 Workloads use fixed sizes: event fanout 0/1/5, iterator bursts, collector
 key counts 1/8/64, semaphore acquire/release, pool capture sizes, 1e6
-structure operations, and `Struct.branch` reads at depths 1/8/32/128.
+structure operations, `List` append/prepend, index operations on a
+1000-node list, and `map`/`filter`/`flatMap`/`toReversed` over 1e5 nodes,
+and `Struct.branch` reads at depths 1/8/32/128.
 `Struct.branch` keeps the parent chain, so deeper reads walk more prototypes
 and retain the parents until the chain is dropped.
 
