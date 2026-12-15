@@ -9,8 +9,9 @@ import {
   UnrolledList,
 } from '..';
 
-const pool = new Pool<{ name: string }>();
-pool.add({ name: 'primary' });
+const pool = new Pool<{ name: string }>({ maxPending: 10 });
+const resource = { name: 'primary' };
+pool.add(resource);
 const name: Promise<string> = pool.run(async (resource) => resource.name);
 const semaphore = new Semaphore({ concurrency: 1 });
 const result: Promise<string> = semaphore.run(() => timeoutify(name, 100));
@@ -20,6 +21,9 @@ semaphore.enter(ac.signal);
 const wait: Promise<void> | null = semaphore.take(ac.signal);
 semaphore.cancelPending(ac.signal.reason);
 pool.cancelPending();
+const removed: boolean = pool.remove(resource);
+// @ts-expect-error only leases may be released
+pool.release(resource);
 
 const dc = collect<{ count: number; name: string }>(['count', 'name'], {
   async validate(data) {

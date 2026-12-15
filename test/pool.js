@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
+const { trackTimers } = require('../fixtures/timers.js');
 const metautil = require('..');
 
 test('Pool: add + next', () => {
@@ -339,4 +340,112 @@ test('Pool: resource identity includes NaN and timeout is validated', () => {
   for (const timeout of [-1, Infinity, NaN]) {
     assert.throws(() => new metautil.Pool({ timeout }), /timeout/);
   }
+});
+
+test('Pool: cap waiting captures and reuse freed queue capacity', async () => {
+  for (const maxPending of [-1, 0.5, NaN, Infinity]) {
+    assert.throws(() => new metautil.Pool({ maxPending }), /maxPending/);
+  }
+  const pool = new metautil.Pool({ maxPending: 1 });
+  pool.add(1);
+  const held = pool.capture();
+  const first = pool.capture();
+  await assert.rejects(pool.capture(), /queue is full/);
+  assert.strictEqual(pool.pending, 1);
+  pool.cancelPending();
+  await assert.rejects(first, { name: 'AbortError' });
+  assert.strictEqual(pool.pending, 0);
+  const next = pool.capture();
+  held.release();
+  assert.strictEqual(pool.pending, 0);
+  assert.strictEqual(pool.next(), null);
+  (await next).release();
+  assert.strictEqual(pool.next(), 1);
+
+  const immediate = new metautil.Pool({ maxPending: 0 });
+  immediate.add(1);
+  const lease = immediate.capture();
+  await assert.rejects(immediate.capture(), /queue is full/);
+  assert.strictEqual(immediate.pending, 0);
+  lease.release();
+});
+
+test('Pool: removing resources preserves round robin and capacity', () => {
+  const pool = new metautil.Pool();
+  for (const n of [1, 2, 3, 4]) pool.add(n);
+  assert.strictEqual(pool.next(), 1);
+  assert.strictEqual(pool.remove(1), true);
+  assert.strictEqual(pool.remove(1), false);
+  assert.strictEqual(pool.next(), 2);
+  assert.strictEqual(pool.remove(3), true);
+  assert.strictEqual(pool.next(), 4);
+  assert.strictEqual(pool.next(), 2);
+  assert.strictEqual(pool.remove(4), true);
+  assert.strictEqual(pool.next(), 2);
+  assert.strictEqual(pool.remove(2), true);
+  assert.strictEqual(pool.next(), null);
+  assert.strictEqual(pool.capture(), null);
+  pool.add(5);
+  assert.strictEqual(pool.next(), 5);
+});
+
+test('Pool: stale leases cannot release a replacement', async () => {
+  for (const sameIdentity of [false, true]) {
+    const pool = new metautil.Pool();
+    const initial = {};
+    const replacement = sameIdentity ? initial : {};
+    pool.add(initial);
+    const old = pool.capture();
+    const first = pool.capture();
+    const second = pool.capture();
+    assert.strictEqual(pool.pending, 2);
+    assert.strictEqual(pool.remove(initial), true);
+    assert.strictEqual(pool.isFree(initial), false);
+    assert.strictEqual(pool.pending, 2);
+    assert.strictEqual(pool.next(), null);
+    pool.add(replacement);
+    assert.strictEqual(pool.pending, 1);
+    const current = await first;
+    assert.strictEqual(current.resource, replacement);
+    pool.release(old);
+    assert.throws(() => old.release(), /already released/);
+    assert.strictEqual(pool.pending, 1);
+    assert.strictEqual(pool.isFree(replacement), false);
+    current.release();
+    assert.strictEqual(pool.pending, 0);
+    const last = await second;
+    assert.strictEqual(last.resource, replacement);
+    last.release();
+    assert.strictEqual(pool.isFree(replacement), true);
+  }
+});
+
+test('Pool: select immediately or wait for a ready resource', async (t) => {
+  const timers = trackTimers(t);
+  const pool = new metautil.Pool({ timeout: 100 });
+  const invoke = (worker) => worker;
+  const dispatch = () => {
+    const worker = pool.next();
+    return worker === null ? pool.run(invoke) : invoke(worker);
+  };
+  pool.add('A');
+  assert.strictEqual(dispatch(), 'A');
+  assert.strictEqual(pool.isFree('A'), true);
+  const held = pool.capture();
+  const first = dispatch();
+  assert.strictEqual(pool.pending, 1);
+  const [timer] = timers;
+  assert.strictEqual(timer.delay, 100);
+  timer.fire();
+  await assert.rejects(first, /timeout/);
+  assert.strictEqual(pool.pending, 0);
+  const next = dispatch();
+  assert.strictEqual(pool.pending, 1);
+  pool.add('B');
+  assert.strictEqual(pool.isFree('B'), false);
+  assert.strictEqual(pool.pending, 0);
+  assert.strictEqual(await next, 'B');
+  assert.strictEqual(pool.isFree('B'), true);
+  assert.strictEqual(timers.size, 0);
+  held.release();
 });

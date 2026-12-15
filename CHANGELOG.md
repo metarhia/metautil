@@ -4,6 +4,9 @@
 
 ### 6.x API changes
 
+- `Pool.remove(resource)` retires a registration even while leased.
+  `maxPending` optionally limits the number of queued captures. See the
+  README for migrating worker selection and exclusive leases from 5.x.
 - `Semaphore.take(signal?)` returns `null` for immediate admission.
   `enter` keeps its promise contract. `run` starts work synchronously when
   a slot is free. Both `Semaphore` and `Pool` support `cancelPending(reason?)`.
