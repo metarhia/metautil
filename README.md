@@ -348,6 +348,13 @@ const size = loaded.map((buffer) => buffer.length).unwrap(0);
 - `flatObject(source: Dictionary, fields?: Strings): Dictionary`
 - `unflatObject(source: Dictionary, fields: Strings): Dictionary`
 - `getSignature(method: Function): Strings`
+  reads the keys of a flat object pattern in the first parameter of a
+  function, arrow or method, including async handlers. For example,
+  `({ text: value, lang = 'en' } = {}, context) => value` yields
+  `['text', 'lang']`. Use ASCII identifiers and simple defaults such as
+  numbers, unescaped quoted strings, names, `[]` and `{}`. Unsupported
+  patterns (including nested bindings, rest, computed keys and calls in
+  field defaults) return `[]`. Supply explicit metadata for complex handlers.
 - `namespaceByPath(namespace: Dictionary, path: string): Dictionary | null`
 - `serializeArguments(fields: Strings, args: Dictionary): string`
 - `firstKey(obj: Dictionary): string | undefined`
