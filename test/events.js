@@ -135,23 +135,27 @@ test('Emitter handles multiple once()', async () => {
 test('Emitter.toAsyncIterable throws inside loop', async () => {
   const ee = new metautil.Emitter();
   const testError = new Error('Loop error');
+  const received = [];
 
   process.nextTick(() => {
+    ee.emit('eventI', 1);
     ee.emit('eventI', 99);
   });
 
   let receivedError = null;
   try {
     for await (const value of ee.toAsyncIterable('eventI')) {
-      assert.strictEqual(value, 99);
-      throw testError;
+      received.push(value);
+      if (value === 99) throw testError;
     }
   } catch (err) {
     receivedError = err;
   }
 
   assert.strictEqual(receivedError, testError);
+  assert.deepStrictEqual(received, [1, 99]);
   assert.strictEqual(ee.listenerCount('eventI'), 0);
+  assert.strictEqual(ee.listenerCount('error'), 0);
 });
 
 test('Emitter.toAsyncIterable iterator control', async () => {
@@ -196,7 +200,9 @@ test('Emitter emits async & sync listeners', async () => {
 
   ee.on('eventL', (data) => results.push(`sync:${data}`));
   ee.on('eventL', async (data) => {
-    await new Promise((res) => setTimeout(res, 10));
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
     results.push(`async:${data}`);
   });
 
@@ -536,13 +542,16 @@ test('EventIterator: iterator stops cleanly on for-await break', async () => {
   const baseline = emitter.listenerCount('e');
   const errors = emitter.listenerCount('error');
   const iterable = emitter.toAsyncIterable('e');
+  const received = [];
   setImmediate(() => {
     emitter.emit('e', 1);
+    emitter.emit('e', 2);
   });
   for await (const value of iterable) {
-    assert.strictEqual(value, 1);
-    break;
+    received.push(value);
+    if (value === 2) break;
   }
+  assert.deepStrictEqual(received, [1, 2]);
   assert.strictEqual(emitter.listenerCount('e'), baseline);
   assert.strictEqual(emitter.listenerCount('error'), errors);
 });
