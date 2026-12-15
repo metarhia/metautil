@@ -152,70 +152,62 @@ const toBool = [() => true, () => false];
 const timeoutError = (msec) =>
   new Error(`Timeout of ${String(msec)}ms reached`, 'ETIMEOUT');
 
-const abortable = (msec, signal, label, onElapsed) =>
+const abortable = (msec, signal, onElapsed) =>
   new Promise((resolve, reject) => {
-    const message = `${label} aborted`;
-    if (signal !== null && signal.aborted) {
-      return void reject(new Error(message, { name: 'AbortError' }));
+    if (signal === null) {
+      setTimeout(() => {
+        onElapsed(resolve, reject);
+      }, msec);
+      return;
     }
+    if (signal.aborted) return void reject(signal.reason);
     let timer = null;
     const onAbort = () => {
       clearTimeout(timer);
-      if (signal !== null) signal.removeEventListener('abort', onAbort);
-      reject(new Error(message, { name: 'AbortError' }));
+      signal.removeEventListener('abort', onAbort);
+      reject(signal.reason);
     };
     timer = setTimeout(() => {
-      if (signal !== null) signal.removeEventListener('abort', onAbort);
+      signal.removeEventListener('abort', onAbort);
       onElapsed(resolve, reject);
     }, msec);
-    if (signal !== null) {
-      signal.addEventListener('abort', onAbort, { once: true });
-    }
+    signal.addEventListener('abort', onAbort, { once: true });
   });
 
 const timeout = (msec, signal = null) =>
-  abortable(msec, signal, 'Timeout', (resolve, reject) => {
+  abortable(msec, signal, (resolve, reject) => {
     reject(timeoutError(msec));
   });
 
 const delay = (msec, signal = null) =>
-  abortable(msec, signal, 'Delay', (resolve) => {
+  abortable(msec, signal, (resolve) => {
     resolve();
   });
 
 const timeoutify = (promise, msec) =>
   new Promise((resolve, reject) => {
-    let pending = true;
     const timer = setTimeout(() => {
-      if (!pending) return;
-      pending = false;
       reject(timeoutError(msec));
     }, msec);
-    const succeed = (value) => {
-      if (!pending) return;
-      pending = false;
+    const settleWith = (settle) => (value) => {
       clearTimeout(timer);
-      resolve(value);
+      settle(value);
     };
-    const fail = (error) => {
-      if (!pending) return;
-      pending = false;
-      clearTimeout(timer);
-      reject(error);
-    };
-    promise.then(succeed, fail);
+    Promise.resolve(promise).then(settleWith(resolve), settleWith(reject));
   });
 
 const createDeferred = (fn) => ({ fn, timer: null, args: null });
 
 const invokeDeferred = (deferred) => {
-  deferred.fn(...deferred.args);
+  const { fn, args } = deferred;
   deferred.args = null;
+  fn(...args);
 };
 
 const deferredControls = (deferred, wrapped) => ({
   fn: wrapped,
   cancel: () => {
+    if (deferred.timer === null) return;
     clearTimeout(deferred.timer);
     deferred.timer = null;
     deferred.args = null;
@@ -234,15 +226,13 @@ const throttle = (fn, msec) => {
   const tick = () => {
     deferred.timer = null;
     if (deferred.args === null) return;
-    invokeDeferred(deferred);
     deferred.timer = setTimeout(tick, msec);
+    invokeDeferred(deferred);
   };
 
   const wrapped = (...args) => {
     deferred.args = args;
-    if (deferred.timer !== null) return;
-    invokeDeferred(deferred);
-    deferred.timer = setTimeout(tick, msec);
+    if (deferred.timer === null) tick();
   };
 
   return deferredControls(deferred, wrapped);
@@ -258,7 +248,7 @@ const debounce = (fn, msec) => {
 
   const wrapped = (...args) => {
     deferred.args = args;
-    clearTimeout(deferred.timer);
+    if (deferred.timer !== null) clearTimeout(deferred.timer);
     deferred.timer = setTimeout(elapsed, msec);
   };
 
@@ -547,134 +537,135 @@ const isInstanceOf = (obj, constrName) => obj?.constructor?.name === constrName;
 
 // collector.js
 
-const COLLECTOR_SPECIAL_KEYS = new Set([
-  '__proto__',
-  'constructor',
-  'prototype',
-]);
-
-const isThenable = (value) => {
-  if (value === null) return false;
-  const type = typeof value;
-  if (type !== 'object' && type !== 'function') return false;
-  return typeof value.then === 'function';
-};
-
-const writeCollectorKey = (target, key, value) => {
-  if (!COLLECTOR_SPECIAL_KEYS.has(key)) {
-    target[key] = value;
-    return;
-  }
-  Object.defineProperty(target, key, {
-    value,
-    writable: true,
-    enumerable: true,
-    configurable: true,
-  });
-};
-
 class Collector {
-  done = false;
-  data = {};
-  keys = [];
-  count = 0;
-  exact = true;
-  reassign = false;
-  timeout = 0;
-  defaults = {};
-  validate = null;
+  #expected;
+  #count = 0;
+  #state = 'pending';
+  #cause;
   #promise = null;
   #resolve = null;
   #reject = null;
-  #cause = null;
   #controller = null;
-  #signal = null;
   #timer = null;
 
+  #data = {};
+  #timeout;
+
+  exact;
+  reassign;
+  defaults;
+  validate;
+
   constructor(keys, options = {}) {
-    const seen = new Set();
-    for (let i = 0; i < keys.length; i++) {
-      const key = keys[i];
-      if (seen.has(key)) {
+    const { exact = true, reassign = false, timeout = 0 } = options;
+    const { defaults = {}, validate = null } = options;
+    const expected = new Set();
+    for (const key of keys) {
+      if (typeof key !== 'string') throw new TypeError('Expected string key');
+      if (expected.has(key)) {
         throw new TypeError(`Duplicate collector key: ${key}`);
       }
-      seen.add(key);
+      expected.add(key);
     }
-    const { exact = true, reassign = false } = options;
-    const { timeout = 0, defaults = {}, validate = null } = options;
-    this.validate = validate;
-    this.keys = keys;
+    this.#expected = expected;
     this.exact = Boolean(exact);
     this.reassign = Boolean(reassign);
-    if (typeof defaults === 'object' && defaults !== null) {
-      this.defaults = defaults;
+    this.#timeout = timeout;
+    this.defaults = defaults ?? {};
+    this.validate = validate;
+    if (!Number.isFinite(timeout) || timeout < 0) {
+      throw new TypeError('Collector timeout must be a finite number >= 0');
     }
-    this.#controller = new AbortController();
-    this.#signal = this.#controller.signal;
-    if (keys.length === 0) this.done = true;
-    if (typeof timeout === 'number') this.timeout = timeout;
-    if (this.timeout > 0 && !this.done) this.#armTimer();
+    if (timeout > 0) this.#timer = setTimeout(() => this.#expire(), timeout);
+    if (expected.size === 0) this.#complete();
   }
 
-  #armTimer() {
-    this.#timer = setTimeout(() => {
-      this.#timer = null;
-      if (this.done) return;
-      this.#applyDefaults();
-      if (this.done) return;
-      const reason = new DOMException(
-        'The operation was aborted due to timeout',
-        'TimeoutError',
-      );
-      this.#controller.abort(reason);
-      this.fail(reason);
-    }, this.timeout);
+  get data() {
+    return this.#data;
   }
 
-  #clearTimer() {
-    if (this.#timer === null) return;
-    clearTimeout(this.#timer);
-    this.#timer = null;
+  get timeout() {
+    return this.#timeout;
   }
 
-  #applyDefaults() {
-    const defaults = this.defaults;
-    const names = Object.keys(defaults);
-    for (let i = 0; i < names.length; i++) {
-      const key = names[i];
-      if (!Object.hasOwn(this.data, key)) this.set(key, defaults[key]);
-    }
+  get keys() {
+    return Array.from(this.#expected);
+  }
+
+  get count() {
+    return this.#count;
+  }
+
+  get done() {
+    return this.#state === 'fulfilled' || this.#state === 'rejected';
   }
 
   get signal() {
-    return this.#signal;
+    this.#controller ??= new AbortController();
+    return this.#controller.signal;
   }
 
-  set(key, value) {
-    if (this.done) return;
-    const expected = this.keys.includes(key);
-    if (!expected && this.exact) {
-      this.fail(new Error(`Unexpected key: ${key}`));
-      return;
-    }
-    const has = Object.hasOwn(this.data, key);
-    if (has && !this.reassign) {
-      const error = new Error('Collector reassign mode is off');
+  #expire() {
+    this.#timer = null;
+    try {
+      const defaults = this.defaults;
+      for (const key of Object.keys(defaults)) {
+        if (this.#state !== 'pending') break;
+        if (!Object.hasOwn(this.#data, key)) this.set(key, defaults[key]);
+      }
+    } catch (error) {
       this.fail(error);
       return;
     }
-    if (!has && expected) this.count++;
-    writeCollectorKey(this.data, key, value);
-    if (this.count !== this.keys.length) return;
-    this.done = true;
+    if (this.done) return;
+    this.fail(
+      new DOMException(
+        'The operation was aborted due to timeout',
+        'TimeoutError',
+      ),
+    );
+  }
+
+  set(key, value) {
+    if (this.#state !== 'pending') return;
+    const expected = this.#expected.has(key);
+    if (typeof key !== 'string' || (!expected && this.exact)) {
+      this.fail(new Error(`Unexpected key: ${String(key)}`));
+      return;
+    }
+    const has = Object.hasOwn(this.#data, key);
+    if (has && !this.reassign) {
+      this.fail(new Error('Collector reassign mode is off'));
+      return;
+    }
+    if (!has && expected) this.#count++;
+    writeObjectKey(this.#data, key, value);
+    if (this.#count === this.#expected.size) this.#complete();
+  }
+
+  #complete() {
+    // A callable "then" would cause Promise resolution to call user data.
+    if (typeof this.#data.then === 'function') {
+      this.fail(new TypeError('Collector data cannot be a thenable'));
+      return;
+    }
     if (this.validate !== null) {
+      this.#state = 'validating';
       try {
-        this.validate(this.data);
+        const result = this.validate(this.#data);
+        if (typeof result?.then === 'function') {
+          Promise.resolve(result).then(
+            () => this.#finish('fulfilled'),
+            (error) => this.fail(error),
+          );
+          return;
+        }
       } catch (error) {
-        this.#cause = error;
+        this.fail(error);
+        return;
       }
     }
-    this.#finish();
+    this.#finish('fulfilled');
   }
 
   take(key, fn, ...args) {
@@ -688,184 +679,322 @@ class Collector {
     }
   }
 
-  wait(key, fn, ...args) {
+  wait(key, source, ...args) {
     try {
-      const promise = isThenable(fn) ? fn : fn(...args);
-      this.#subscribe(key, promise);
-    } catch (error) {
-      this.fail(error);
-    }
-  }
-
-  collect(sources) {
-    const names = Object.keys(sources);
-    for (let i = 0; i < names.length; i++) {
-      const key = names[i];
-      this.#subscribe(key, sources[key]);
-    }
-  }
-
-  #subscribe(key, thenable) {
-    try {
-      thenable.then(
-        (data) => {
-          this.set(key, data);
-        },
-        (error) => {
-          this.fail(error);
-        },
+      const value = typeof source === 'function' ? source(...args) : source;
+      Promise.resolve(value).then(
+        (data) => this.set(key, data),
+        (error) => this.fail(error),
       );
     } catch (error) {
       this.fail(error);
     }
   }
 
+  collect(sources) {
+    for (const key of Object.keys(sources)) this.wait(key, sources[key]);
+  }
+
   fail(error) {
+    this.#finish('rejected', error);
+  }
+
+  abort(reason = new DOMException('Collector aborted', 'AbortError')) {
+    this.fail(reason);
+  }
+
+  #finish(state, cause) {
     if (this.done) return;
-    this.done = true;
-    this.#cause = error ?? new Error('Collector aborted');
-    this.#clearTimer();
-    if (!this.#controller.signal.aborted) this.#controller.abort();
-    this.#settle();
-  }
-
-  abort() {
-    this.fail();
-  }
-
-  #finish() {
-    this.#clearTimer();
-    this.#settle();
-  }
-
-  #settle() {
-    this.#clearTimer();
-    if (this.#resolve === null) return;
-    const resolve = this.#resolve;
-    const reject = this.#reject;
+    this.#state = state;
+    if (this.#timer !== null) {
+      clearTimeout(this.#timer);
+      this.#timer = null;
+    }
+    if (state === 'rejected') {
+      this.#cause = cause;
+      this.#controller ??= new AbortController();
+      this.#controller.abort(this.#cause);
+      this.#reject?.(this.#cause);
+    } else {
+      this.#resolve?.(this.#data);
+    }
     this.#resolve = null;
     this.#reject = null;
-    if (this.#cause !== null) reject(this.#cause);
-    else resolve(this.data);
   }
 
-  #ensure() {
-    if (this.#promise !== null) return this.#promise;
-    this.#promise = new Promise((resolve, reject) => {
+  then(onFulfilled, onRejected) {
+    this.#promise ??= new Promise((resolve, reject) => {
+      if (this.#state === 'fulfilled') return void resolve(this.#data);
+      if (this.#state === 'rejected') return void reject(this.#cause);
       this.#resolve = resolve;
       this.#reject = reject;
     });
-    if (this.done) this.#settle();
-    return this.#promise;
-  }
-
-  then(onFulfilled, onRejected = null) {
-    return this.#ensure().then(onFulfilled, onRejected);
+    return this.#promise.then(onFulfilled, onRejected);
   }
 }
 
 const collect = (keys, options) => new Collector(keys, options);
 
+// circular.js
+
+const INITIAL_CAPACITY = 16;
+
+class CircularBuffer {
+  #buffer = new Array(INITIAL_CAPACITY);
+  #head = 0;
+  #size = 0;
+
+  get size() {
+    return this.#size;
+  }
+
+  static fromArray(values) {
+    const circular = new CircularBuffer();
+    const { length } = values;
+    let capacity = INITIAL_CAPACITY;
+    while (capacity < length) capacity *= 2;
+    const buffer = new Array(capacity);
+    for (let i = 0; i < length; i++) buffer[i] = values[i];
+    circular.#buffer = buffer;
+    circular.#size = length;
+    return circular;
+  }
+
+  #grow() {
+    const buffer = this.#buffer;
+    const capacity = buffer.length;
+    const mask = capacity - 1;
+    const head = this.#head;
+    const next = new Array(capacity * 2);
+    for (let i = 0; i < this.#size; i++) {
+      next[i] = buffer[(head + i) & mask];
+    }
+    this.#buffer = next;
+    this.#head = 0;
+  }
+
+  unshift(value = undefined) {
+    if (this.#size === this.#buffer.length) this.#grow();
+    const head = (this.#head - 1) & (this.#buffer.length - 1);
+    this.#buffer[head] = value;
+    this.#head = head;
+    this.#size++;
+  }
+
+  push(value = undefined) {
+    if (this.#size === this.#buffer.length) this.#grow();
+    const tail = (this.#head + this.#size) & (this.#buffer.length - 1);
+    this.#buffer[tail] = value;
+    this.#size++;
+  }
+
+  shift() {
+    let value;
+    if (this.#size > 0) {
+      const head = this.#head;
+      value = this.#buffer[head];
+      this.#buffer[head] = undefined;
+      this.#head = (head + 1) & (this.#buffer.length - 1);
+      this.#size--;
+    }
+    return value;
+  }
+
+  pop() {
+    let value;
+    if (this.#size > 0) {
+      const mask = this.#buffer.length - 1;
+      const tail = (this.#head + this.#size - 1) & mask;
+      value = this.#buffer[tail];
+      this.#buffer[tail] = undefined;
+      this.#size--;
+    }
+    return value;
+  }
+
+  at(index) {
+    const size = this.#size;
+    const i = index < 0 ? size + index : index;
+    const inRange = Number.isInteger(index) && i >= 0 && i < size;
+    const mask = this.#buffer.length - 1;
+    return inRange ? this.#buffer[(this.#head + i) & mask] : undefined;
+  }
+
+  isEmpty() {
+    return this.#size === 0;
+  }
+
+  includes(value) {
+    const buffer = this.#buffer;
+    const mask = buffer.length - 1;
+    const head = this.#head;
+    const findNaN = Number.isNaN(value);
+    for (let i = 0; i < this.#size; i++) {
+      const item = buffer[(head + i) & mask];
+      if (item === value || (findNaN && Number.isNaN(item))) return true;
+    }
+    return false;
+  }
+
+  every(fn) {
+    const buffer = this.#buffer;
+    const mask = buffer.length - 1;
+    const head = this.#head;
+    for (let i = 0; i < this.#size; i++) {
+      const offset = (head + i) & mask;
+      const value = buffer[offset];
+      if (!fn(value, i)) return false;
+    }
+    return true;
+  }
+
+  reduce(fn, ...rest) {
+    const size = this.#size;
+    const buffer = this.#buffer;
+    const mask = buffer.length - 1;
+    const head = this.#head;
+    const hasInitial = rest.length > 0;
+    let index = 0;
+    let result = hasInitial ? rest[0] : undefined;
+    if (!hasInitial) {
+      if (size === 0) throw new TypeError('CircularBuffer is empty');
+      result = buffer[head];
+      index = 1;
+    }
+    for (; index < size; index++) {
+      const offset = (head + index) & mask;
+      const value = buffer[offset];
+      result = fn(result, value, index);
+    }
+    return result;
+  }
+
+  clear() {
+    this.#buffer = new Array(INITIAL_CAPACITY);
+    this.#head = 0;
+    this.#size = 0;
+  }
+
+  toArray() {
+    const buffer = this.#buffer;
+    const mask = buffer.length - 1;
+    const head = this.#head;
+    const size = this.#size;
+    const result = new Array(size);
+    for (let i = 0; i < size; i++) {
+      result[i] = buffer[(head + i) & mask];
+    }
+    return result;
+  }
+
+  [Symbol.iterator]() {
+    let index = 0;
+    return {
+      next: () => {
+        if (index >= this.#size) return { done: true, value: undefined };
+        const mask = this.#buffer.length - 1;
+        const value = this.#buffer[(this.#head + index) & mask];
+        index++;
+        return { done: false, value };
+      },
+      [Symbol.iterator]() {
+        return this;
+      },
+    };
+  }
+}
+
 // events.js
 
-const DONE = { done: true, value: undefined };
+const DONE = Object.freeze({ done: true, value: undefined });
 const DEFAULT_MAX_LISTENERS = 10;
 
-const isEmpty = (head, items) => head >= items.length;
-
 class EventIterator {
-  #values = [];
-  #valueHead = 0;
-  #readers = [];
-  #readerHead = 0;
-  #emitter = null;
-  #eventName = '';
-  #listener = null;
+  #values = null;
+  #readers = null;
+  #emitter;
+  #eventName;
+  #listener;
   #onerror = null;
-  #done = false;
-  #detached = false;
+  #failure = null;
 
   constructor(emitter, eventName) {
     this.#emitter = emitter;
     this.#eventName = eventName;
-
     this.#listener = (value) => {
-      if (this.#detached) return;
-      if (!isEmpty(this.#readerHead, this.#readers)) {
-        const reader = this.#readers[this.#readerHead];
-        this.#readers[this.#readerHead] = undefined;
-        this.#readerHead++;
-        if (isEmpty(this.#readerHead, this.#readers)) {
-          this.#readers = [];
-          this.#readerHead = 0;
-        }
+      if (this.#emitter === null) return;
+      const reader = this.#readers?.shift();
+      if (reader) {
         reader.resolve({ done: false, value });
         return;
       }
+      this.#values ??= new CircularBuffer();
       this.#values.push(value);
     };
     emitter.on(eventName, this.#listener);
-
-    this.#onerror = (error) => {
-      this.#detach();
-      this.#rejectReaders(error);
-    };
-    emitter.on('error', this.#onerror);
+    if (eventName === 'error') return;
+    this.#onerror = (error) => this.#close({ error });
+    try {
+      emitter.on('error', this.#onerror);
+    } catch (error) {
+      emitter.off(eventName, this.#listener);
+      throw error;
+    }
   }
 
   next() {
-    if (this.#done) return Promise.resolve(DONE);
-    if (!isEmpty(this.#valueHead, this.#values)) {
-      const value = this.#values[this.#valueHead];
-      this.#values[this.#valueHead] = undefined;
-      this.#valueHead++;
-      if (isEmpty(this.#valueHead, this.#values)) {
-        this.#values = [];
-        this.#valueHead = 0;
-      }
+    if (this.#values?.size) {
+      const value = this.#values.shift();
       return Promise.resolve({ done: false, value });
     }
+    if (this.#failure !== null) {
+      this.#values = null;
+      const { error } = this.#failure;
+      this.#failure = null;
+      return Promise.reject(error);
+    }
+    if (this.#emitter === null) return Promise.resolve(DONE);
     return new Promise((resolve, reject) => {
+      this.#readers ??= new CircularBuffer();
       this.#readers.push({ resolve, reject });
     });
   }
 
-  #rejectReaders(error) {
-    const readers = this.#readers;
-    const head = this.#readerHead;
-    this.#readers = [];
-    this.#readerHead = 0;
-    for (let i = head; i < readers.length; i++) readers[i].reject(error);
-  }
-
-  #resolveReaders() {
-    const readers = this.#readers;
-    const head = this.#readerHead;
-    this.#readers = [];
-    this.#readerHead = 0;
-    for (let i = head; i < readers.length; i++) readers[i].resolve(DONE);
-  }
-
-  #detach() {
-    if (this.#detached) return;
-    this.#detached = true;
-    this.#done = true;
+  #close(failure = null) {
+    if (this.#emitter === null) return;
     this.#emitter.off(this.#eventName, this.#listener);
-    this.#emitter.off('error', this.#onerror);
-    this.#values = [];
-    this.#valueHead = 0;
+    if (this.#onerror !== null) this.#emitter.off('error', this.#onerror);
+    this.#emitter = null;
+    const readers = this.#readers;
+    this.#readers = null;
+    if (!readers?.size) {
+      // A slow consumer must see the error after the last buffered event.
+      this.#failure = failure;
+      return;
+    }
+    while (readers.size > 0) {
+      const reader = readers.shift();
+      if (failure === null) reader.resolve(DONE);
+      else reader.reject(failure.error);
+    }
   }
 
   async return() {
-    this.#detach();
-    this.#resolveReaders();
+    this.#close();
+    this.#values = null;
+    this.#failure = null;
     return DONE;
   }
 
-  async throw() {
-    this.#detach();
-    this.#resolveReaders();
-    return DONE;
+  async throw(error) {
+    this.#close({ error });
+    this.#values = null;
+    this.#failure = null;
+    throw error;
+  }
+
+  [Symbol.asyncIterator]() {
+    return this;
   }
 }
 
@@ -891,20 +1020,31 @@ class Emitter {
     this.#maxListeners = options.maxListeners ?? DEFAULT_MAX_LISTENERS;
   }
 
-  emit(eventName, value) {
+  async emit(eventName, value) {
     const event = this.#events.get(eventName);
     if (event === undefined) {
-      if (eventName !== 'error') return Promise.resolve();
-      throw new Error('Unhandled error');
+      if (eventName === 'error') throw value ?? new Error('Unhandled error');
+      return;
     }
-    const listeners = event.on.slice();
+    // Updates replace the array to keep this snapshot stable during emit.
+    const listeners = event.on;
     this.#dropOnce(eventName, event);
-    const promises = new Array(listeners.length);
+    let pending = null;
     for (let i = 0; i < listeners.length; i++) {
       const listener = listeners[i];
-      promises[i] = (async () => listener(value))();
+      try {
+        const result = listener(value);
+        if (result === null) continue;
+        const type = typeof result;
+        if (type !== 'object' && type !== 'function') continue;
+        pending ??= [];
+        pending.push(result);
+      } catch (error) {
+        pending ??= [];
+        pending.push(Promise.reject(error));
+      }
     }
-    return Promise.all(promises).then(() => undefined);
+    if (pending !== null) await Promise.all(pending);
   }
 
   #dropOnce(eventName, event) {
@@ -935,10 +1075,14 @@ class Emitter {
           `Current maxListeners is ${max}.`,
       );
     }
-    const record = event ?? { on: [], once: new Set() };
-    if (event === undefined) this.#events.set(eventName, record);
-    record.on.push(listener);
-    if (isOnce) record.once.add(listener);
+    if (event === undefined) {
+      const once = new Set();
+      if (isOnce) once.add(listener);
+      this.#events.set(eventName, { on: [listener], once });
+    } else {
+      event.on = [...event.on, listener];
+      if (isOnce) event.once.add(listener);
+    }
   }
 
   on(eventName, listener) {
@@ -956,7 +1100,10 @@ class Emitter {
     const event = this.#events.get(eventName);
     if (event === undefined) return;
     const index = event.on.indexOf(listener);
-    if (index > -1) event.on.splice(index, 1);
+    if (index === -1) return;
+    if (event.on.length === 1) return void this.#events.delete(eventName);
+    event.on = event.on.slice();
+    event.on.splice(index, 1);
     event.once.delete(listener);
   }
 
@@ -983,7 +1130,9 @@ class Emitter {
   }
 
   listenerCount(eventName) {
-    return this.listeners(eventName).length;
+    if (eventName === undefined) throw new Error('Expected eventName');
+    const event = this.#events.get(eventName);
+    return event === undefined ? 0 : event.on.length;
   }
 
   eventNames() {
@@ -1362,175 +1511,6 @@ const sizeToBytes = (size) => {
   if (exp === undefined) return value;
   return value * 10 ** exp;
 };
-
-// circular.js
-
-const INITIAL_CAPACITY = 16;
-
-class CircularBuffer {
-  #buffer = new Array(INITIAL_CAPACITY);
-  #head = 0;
-  #size = 0;
-
-  get size() {
-    return this.#size;
-  }
-
-  static fromArray(values) {
-    const circular = new CircularBuffer();
-    const { length } = values;
-    let capacity = INITIAL_CAPACITY;
-    while (capacity < length) capacity *= 2;
-    const buffer = new Array(capacity);
-    for (let i = 0; i < length; i++) buffer[i] = values[i];
-    circular.#buffer = buffer;
-    circular.#size = length;
-    return circular;
-  }
-
-  #grow() {
-    const buffer = this.#buffer;
-    const capacity = buffer.length;
-    const mask = capacity - 1;
-    const head = this.#head;
-    const next = new Array(capacity * 2);
-    for (let i = 0; i < this.#size; i++) {
-      next[i] = buffer[(head + i) & mask];
-    }
-    this.#buffer = next;
-    this.#head = 0;
-  }
-
-  unshift(value = undefined) {
-    if (this.#size === this.#buffer.length) this.#grow();
-    const head = (this.#head - 1) & (this.#buffer.length - 1);
-    this.#buffer[head] = value;
-    this.#head = head;
-    this.#size++;
-  }
-
-  push(value = undefined) {
-    if (this.#size === this.#buffer.length) this.#grow();
-    const tail = (this.#head + this.#size) & (this.#buffer.length - 1);
-    this.#buffer[tail] = value;
-    this.#size++;
-  }
-
-  shift() {
-    let value;
-    if (this.#size > 0) {
-      const head = this.#head;
-      value = this.#buffer[head];
-      this.#buffer[head] = undefined;
-      this.#head = (head + 1) & (this.#buffer.length - 1);
-      this.#size--;
-    }
-    return value;
-  }
-
-  pop() {
-    let value;
-    if (this.#size > 0) {
-      const mask = this.#buffer.length - 1;
-      const tail = (this.#head + this.#size - 1) & mask;
-      value = this.#buffer[tail];
-      this.#buffer[tail] = undefined;
-      this.#size--;
-    }
-    return value;
-  }
-
-  at(index) {
-    const size = this.#size;
-    const i = index < 0 ? size + index : index;
-    const inRange = Number.isInteger(index) && i >= 0 && i < size;
-    const mask = this.#buffer.length - 1;
-    return inRange ? this.#buffer[(this.#head + i) & mask] : undefined;
-  }
-
-  isEmpty() {
-    return this.#size === 0;
-  }
-
-  includes(value) {
-    const buffer = this.#buffer;
-    const mask = buffer.length - 1;
-    const head = this.#head;
-    const findNaN = Number.isNaN(value);
-    for (let i = 0; i < this.#size; i++) {
-      const item = buffer[(head + i) & mask];
-      if (item === value || (findNaN && Number.isNaN(item))) return true;
-    }
-    return false;
-  }
-
-  every(fn) {
-    const buffer = this.#buffer;
-    const mask = buffer.length - 1;
-    const head = this.#head;
-    for (let i = 0; i < this.#size; i++) {
-      const offset = (head + i) & mask;
-      const value = buffer[offset];
-      if (!fn(value, i)) return false;
-    }
-    return true;
-  }
-
-  reduce(fn, ...rest) {
-    const size = this.#size;
-    const buffer = this.#buffer;
-    const mask = buffer.length - 1;
-    const head = this.#head;
-    const hasInitial = rest.length > 0;
-    let index = 0;
-    let result = hasInitial ? rest[0] : undefined;
-    if (!hasInitial) {
-      if (size === 0) throw new TypeError('CircularBuffer is empty');
-      result = buffer[head];
-      index = 1;
-    }
-    for (; index < size; index++) {
-      const offset = (head + index) & mask;
-      const value = buffer[offset];
-      result = fn(result, value, index);
-    }
-    return result;
-  }
-
-  clear() {
-    this.#buffer = new Array(INITIAL_CAPACITY);
-    this.#head = 0;
-    this.#size = 0;
-  }
-
-  toArray() {
-    const buffer = this.#buffer;
-    const mask = buffer.length - 1;
-    const head = this.#head;
-    const size = this.#size;
-    const result = new Array(size);
-    for (let i = 0; i < size; i++) {
-      result[i] = buffer[(head + i) & mask];
-    }
-    return result;
-  }
-
-  [Symbol.iterator]() {
-    let index = 0;
-    return {
-      next: () => {
-        if (index >= this.#size) return { done: true, value: undefined };
-        const mask = this.#buffer.length - 1;
-        const value = this.#buffer[(this.#head + index) & mask];
-        index++;
-        return { done: false, value };
-      },
-      [Symbol.iterator]() {
-        return this;
-      },
-    };
-  }
-}
 
 // deque.js
 
@@ -3104,6 +3084,7 @@ export {
   isInstanceOf,
   Collector,
   collect,
+  CircularBuffer,
   Emitter,
   parseHost,
   parseParams,
@@ -3115,7 +3096,6 @@ export {
   Semaphore,
   bytesToSize,
   sizeToBytes,
-  CircularBuffer,
   Deque,
   Queue,
   Stack,

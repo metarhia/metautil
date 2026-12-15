@@ -228,15 +228,8 @@ test('Emitter.toAsyncIterable stops manually', async () => {
 
 test('Emitter unhandled error', async () => {
   const ee = new metautil.Emitter();
-
-  let capturedError = null;
-  try {
-    await ee.emit('error', new Error('Test error'));
-  } catch (err) {
-    capturedError = err;
-  }
-
-  assert.strictEqual(capturedError.message, 'Unhandled error');
+  const cause = new Error('Test error');
+  await assert.rejects(ee.emit('error', cause), (err) => err === cause);
 });
 
 test('Emitter once() cleanup', async () => {
@@ -551,4 +544,82 @@ test('EventIterator: iterator stops cleanly on for-await break', async () => {
   }
   assert.strictEqual(emitter.listenerCount('e'), baseline);
   assert.strictEqual(emitter.listenerCount('error'), errors);
+});
+
+test('Emitter: a synchronous throw does not skip other listeners', async () => {
+  const emitter = new metautil.Emitter();
+  const failure = new Error('Listener failed');
+  const calls = [];
+  emitter.on('data', () => {
+    throw failure;
+  });
+  emitter.on('data', (value) => calls.push(value));
+  await assert.rejects(emitter.emit('data', 1), (err) => err === failure);
+  assert.deepStrictEqual(calls, [1]);
+});
+
+test('Emitter: emit waits for thenables', async () => {
+  const emitter = new metautil.Emitter();
+  let finished = false;
+  emitter.on('data', () => 42);
+  emitter.on('data', () => ({
+    then(resolve) {
+      finished = true;
+      resolve('ok');
+    },
+  }));
+  assert.strictEqual(await emitter.emit('data'), undefined);
+  assert.strictEqual(finished, true);
+});
+
+test('EventIterator: buffered events precede errors', async () => {
+  const emitter = new metautil.Emitter();
+  const iterator = emitter.toAsyncIterable('data')[Symbol.asyncIterator]();
+  const cause = new Error('Disconnected');
+  await emitter.emit('data', 1);
+  await emitter.emit('error', cause);
+  assert.deepStrictEqual(emitter.eventNames(), []);
+  assert.deepStrictEqual(await iterator.next(), { value: 1, done: false });
+  await assert.rejects(iterator.next(), (err) => err === cause);
+  assert.strictEqual((await iterator.next()).done, true);
+});
+
+test('EventIterator: failed subscription rolls back the first listener', () => {
+  const emitter = new metautil.Emitter({ maxListeners: 1 });
+  emitter.on('error', () => {});
+  const events = emitter.toAsyncIterable('data');
+  assert.throws(() => events[Symbol.asyncIterator](), /MaxListeners/);
+  assert.deepStrictEqual(emitter.eventNames(), ['error']);
+});
+
+test('EventIterator: error can itself be a data stream', async () => {
+  const emitter = new metautil.Emitter({ maxListeners: 1 });
+  const iterator = emitter.toAsyncIterable('error')[Symbol.asyncIterator]();
+  const error = new Error('First');
+  await emitter.emit('error', error);
+  await emitter.emit('error', undefined);
+  assert.strictEqual((await iterator.next()).value, error);
+  assert.deepStrictEqual(await iterator.next(), {
+    value: undefined,
+    done: false,
+  });
+  await iterator.return();
+  assert.deepStrictEqual(emitter.eventNames(), []);
+});
+
+test('EventIterator: throw rejects pending reads and detaches', async () => {
+  const emitter = new metautil.Emitter();
+  const iterator = emitter.toAsyncIterable('data')[Symbol.asyncIterator]();
+  const failure = new Error('Stopped');
+  const results = await Promise.allSettled([
+    iterator.next(),
+    iterator.next(),
+    iterator.throw(failure),
+  ]);
+  for (const result of results) {
+    assert.strictEqual(result.status, 'rejected');
+    assert.strictEqual(result.reason, failure);
+  }
+  assert.deepStrictEqual(emitter.eventNames(), []);
+  assert.strictEqual((await iterator.next()).done, true);
 });

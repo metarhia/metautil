@@ -4,6 +4,13 @@
 
 ### 6.x API changes
 
+- `delay` and `timeout` reject with `signal.reason` on cancellation.
+  `debounce` and `throttle` preserve calls scheduled by their own callbacks.
+- `Collector` takes a snapshot of string keys, validates empty results, awaits
+  async validators and rejects on every thrown value. Its signal carries the
+  failure reason. `abort()` defaults to an `AbortError`.
+- `Emitter.emit` rejects with the original unhandled error. An async iterator
+  reports an error that arrived between reads after delivering buffered events.
 - Node supports named imports of the public CommonJS API. Browser exports
   exclude internal helpers, including `UnrolledNode` and `NodePool`.
 - `UnrolledList` adds iteration, `toArray` and `includes`. It checks node and
@@ -39,7 +46,8 @@ different reason:
   retain every unread event. Break or `return()` to detach listeners
 - `Collector` shares one completion promise, treats own `undefined` as
   present, stores `__proto__` as an own field, and clears its timeout on
-  success, failure, and abort
+  success, failure, and abort. `signal` aborts on every failure, including
+  an error thrown by `validate`
 - `Semaphore` validates options, keeps `timeout: 0` as an indefinite wait,
   and hands the permit to the oldest waiter
 - `Pool.add` satisfies the oldest queued `capture` when every current

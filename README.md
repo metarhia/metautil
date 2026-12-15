@@ -42,7 +42,8 @@
   - Example: `const created = await mkdir(path).then(...toBool);`
 - `timeout(msec: number, signal?: AbortSignal): Promise<void>`
 - `delay(msec: number, signal?: AbortSignal): Promise<void>`
-- `timeoutify(promise: Promise<unknown>, msec: number): Promise<unknown>`
+  — both `delay` and `timeout` reject with `signal.reason` on cancellation
+- `timeoutify<T>(promise: PromiseLike<T>, msec: number): Promise<T>`
   — does not cancel `promise` when the timer wins
 - `throttle(fn: (...args: Array<unknown>) => unknown, msec: number): LimitControl`
   - At most once per `msec`: leading call, trailing with latest args
@@ -63,40 +64,37 @@ input.addEventListener('input', onType);
 form.addEventListener('submit', flush);
 ```
 
-- `collect(keys: Array<string>, options?: CollectorOptions): Collector`
-  - `options.exact?: boolean`
-  - `options.timeout?: number`
-  - `options.reassign?: boolean`
-  - `options.defaults?: object`
-  - `options.validate?: (data: Record<string, unknown>) => unknown`
-
 ## Class `Collector`
 
-Async collection is an utility to collect needed keys and signalize on done.
+Use `collect(keys, options)` or `new Collector(keys, options)` to combine
+named results. Every subscriber awaits the same completion. The collector
+takes a snapshot of the requested keys. Each key must be a unique string.
+An explicit `undefined` counts as a value.
 
-- `constructor(keys: Array<string>, options?: CollectorOptions)`
-  - `options.exact?: boolean`
-  - `options.timeout?: number`
-  - `options.reassign?: boolean`
-  - `options.defaults?: object`
-  - `options.validate?: (data: Record<string, unknown>) => unknown`
-- `set(key: string, value: unknown): void`
-- `wait(key: string, fn: AsyncFunction | Promise<unknown>, ...args: Array<unknown>): void`
-- `take(key: string, fn: Function, ...args: Array<unknown>): void`
-- `collect(sources: Record<string, Collector>): void`
-- `fail(error: Error): void`
-- `abort(): void`
-- `then(onFulfilled: Function, onRejected?: Function): Promise<unknown>`
-- `done: boolean`
-- `data: Dictionary`
-- `keys: Array<string>`
-- `count: number`
-- `exact: boolean`
-- `timeout: number`
-- `defaults: object`
-- `reassign: boolean`
-- `validate?: (data: Record<string, unknown>) => unknown`
-- `signal: AbortSignal`
+- `exact` defaults to `true`. Set it to `false` to accept extra fields.
+- `reassign` defaults to `false`. Set it to `true` to replace a value while
+  other keys are pending.
+- `timeout` is the deadline in milliseconds. The default of `0` disables it.
+  At the deadline, `defaults` supplies missing values. If the result is still
+  incomplete or validation is pending, the collector rejects with `TimeoutError`.
+- `validate(data)` runs once when all keys are present, including for an empty
+  list. Throw or return a rejected promise to fail validation. The collector
+  ignores further writes while validation is running.
+- `set(key, value)` supplies a field directly. A callable field named `then`
+  would turn the result into a thenable, so the collector rejects it.
+- `wait(key, promise)` and `wait(key, fn, ...args)` accept promise-like results.
+- `take(key, fn, ...args)` supplies an error-first callback to `fn`.
+- `collect(sources)` subscribes to a record of promises or collectors.
+- `then(onFulfilled?, onRejected?)` returns a promise.
+- `fail(reason)` rejects with the original reason, including `null` or
+  `undefined`. `abort(reason?)` defaults to an `AbortError`.
+- `signal` aborts on any failure. Pass it to cancellable operations.
+  `signal.reason` carries the failure, with the standard `AbortError` fallback
+  for an undefined reason.
+- `keys`, `count`, `data` and `done` expose progress. Use `set` to supply data.
+
+In TypeScript, use `collect<{ id: number; name: string }>(['id', 'name'])`
+to check field values and infer the result of `await`.
 
 Collect keys with `.set` method:
 
@@ -155,6 +153,9 @@ const dc = collect(['key1', 'key2', 'key3']);
 const key1 = collect(['sub1']);
 const key3 = collect(['sub3']);
 dc.collect({ key1, key3 });
+key1.set('sub1', 11);
+dc.set('key2', 2);
+key3.set('sub3', 31);
 const result = await dc;
 ```
 
@@ -1101,6 +1102,14 @@ console.log({ size, bytes });
 
 ## Class `Emitter`
 
+`emit` calls listeners in registration order. It returns a promise that
+waits for asynchronous listeners and rejects if a listener throws or rejects.
+A synchronous throw still lets the other listeners run. Emitting `error`
+without listeners rejects with the supplied error.
+
+In TypeScript, `new Emitter<{ message: string; ready: void }>()` checks event
+names and payloads, including values from `toPromise` and `toAsyncIterable`.
+
 - Events:
   - `constructor(options?: { maxListeners?: number })`
   - `emit(eventName: EventName, data: unknown): Promise<void>`
@@ -1148,7 +1157,10 @@ for await (const eventData of iterable) {
 
 Events emitted before the iterator is created are not replayed. Events emitted
 while `next()` is pending, or before it is called, are queued in order for
-that iterator only. Close the iterator to drop the buffer and the listeners.
+that iterator only. A source error rejects pending reads. If there are no
+pending reads, the iterator delivers buffered events before reporting the
+error once. Iterating over `error` itself delivers errors as values.
+Break the loop or call `return()` to drop the buffer and detach listeners.
 
 ## License & Contributors
 
