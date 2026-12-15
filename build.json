@@ -2,6 +2,7 @@
   "order": [
     "error.js",
     "strings.js",
+    "keys.js",
     "array.js",
     "async.js",
     "datetime.js",

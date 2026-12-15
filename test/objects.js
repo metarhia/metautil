@@ -6,6 +6,20 @@ const assert = require('node:assert');
 const metatests = require('metatests');
 const metautil = require('..');
 
+test('Object: writeObjectKey is not a package export', () => {
+  assert.strictEqual(metautil.writeObjectKey, undefined);
+});
+
+test('Object: projection and serialization preserve special own keys', () => {
+  const source = { ['__proto__']: { x: 1 }, constructor: 2, prototype: 3 };
+  const fields = Object.keys(source);
+  const result = metautil.projection(source, fields);
+  assert.strictEqual(Object.getPrototypeOf(result), Object.prototype);
+  assert.deepStrictEqual(result, source);
+  const serialized = metautil.serializeArguments(fields, source);
+  assert.deepStrictEqual(JSON.parse(serialized), source);
+});
+
 test('Object: makePrivate', () => {
   const obj = {
     field: 'value',
