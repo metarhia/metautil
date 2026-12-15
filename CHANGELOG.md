@@ -4,6 +4,9 @@
 
 ### 6.x API changes
 
+- `Semaphore.take(signal?)` returns `null` for immediate admission.
+  `enter` keeps its promise contract. `run` starts work synchronously when
+  a slot is free. Both `Semaphore` and `Pool` support `cancelPending(reason?)`.
 - `delay` and `timeout` reject with `signal.reason` on cancellation.
   `debounce` and `throttle` preserve calls scheduled by their own callbacks.
 - `Pool.run(fn, signal?)` and `Semaphore.run(fn, signal?)` release resources

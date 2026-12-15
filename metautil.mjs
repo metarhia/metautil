@@ -1187,29 +1187,39 @@ const parseRange = (range) => {
 class WaitQueue {
   #head = null;
   #tail = null;
+  #signals = null;
   size = 0;
+
+  // One listener per signal, even when a whole batch shares cancellation.
+  #abort = ({ target }) => {
+    const waiters = this.#signals.get(target);
+    if (!waiters) return;
+    for (const waiter of waiters) this.#reject(waiter, target.reason);
+  };
 
   wait(timeout, message, signal) {
     return new Promise((resolve, reject) => {
       const waiter = {
         resolve,
+        reject,
         signal,
-        abort: null,
         timer: null,
         prev: this.#tail,
         next: null,
       };
       if (signal) {
-        waiter.abort = () => {
-          this.#remove(waiter);
-          reject(signal.reason);
-        };
-        signal.addEventListener('abort', waiter.abort, { once: true });
+        this.#signals ??= new Map();
+        let waiters = this.#signals.get(signal);
+        if (!waiters) {
+          signal.addEventListener('abort', this.#abort);
+          waiters = new Set();
+          this.#signals.set(signal, waiters);
+        }
+        waiters.add(waiter);
       }
       if (timeout > 0) {
         waiter.timer = setTimeout(() => {
-          this.#remove(waiter);
-          reject(new Error(message));
+          this.#reject(waiter, new Error(message));
         }, timeout);
       }
       if (this.#tail === null) this.#head = waiter;
@@ -1220,21 +1230,51 @@ class WaitQueue {
   }
 
   #remove(waiter) {
-    const { prev, next, timer, signal, abort } = waiter;
+    const { prev, next, timer, signal } = waiter;
+    waiter.resolve = null;
+    waiter.reject = null;
+    waiter.prev = null;
+    waiter.next = null;
     if (prev === null) this.#head = next;
     else prev.next = next;
     if (next === null) this.#tail = prev;
     else next.prev = prev;
     this.size--;
     if (timer !== null) clearTimeout(timer);
-    if (signal) signal.removeEventListener('abort', abort);
+    if (signal) {
+      const waiters = this.#signals.get(signal);
+      waiters.delete(waiter);
+      if (waiters.size === 0) {
+        this.#signals.delete(signal);
+        signal.removeEventListener('abort', this.#abort);
+      }
+    }
+  }
+
+  #reject(waiter, reason) {
+    const { reject, signal } = waiter;
+    if (reject === null) return;
+    this.#remove(waiter);
+    reject(signal?.aborted ? signal.reason : reason);
+  }
+
+  cancelPending(reason = new DOMException('Wait cancelled', 'AbortError')) {
+    while (this.#head !== null) this.#reject(this.#head, reason);
   }
 
   shift() {
-    const waiter = this.#head;
-    if (waiter === null) return null;
-    this.#remove(waiter);
-    return waiter.resolve;
+    while (this.#head !== null) {
+      const waiter = this.#head;
+      const { signal, resolve } = waiter;
+      // An earlier abort listener may release a slot during dispatch.
+      if (signal?.aborted) {
+        this.#reject(waiter, signal.reason);
+        continue;
+      }
+      this.#remove(waiter);
+      return resolve;
+    }
+    return null;
   }
 }
 
@@ -1281,6 +1321,10 @@ class Pool {
 
   get pending() {
     return this.#queue.size;
+  }
+
+  cancelPending(reason) {
+    this.#queue.cancelPending(reason);
   }
 
   next() {
@@ -1488,16 +1532,28 @@ class Semaphore {
     return this.#counter === this.#concurrency;
   }
 
-  enter(signal) {
-    if (signal?.aborted) return Promise.reject(signal.reason);
+  take(signal) {
+    if (signal?.aborted) throw signal.reason;
     if (this.#counter > 0) {
       this.#counter--;
-      return Promise.resolve();
+      return null;
     }
     if (this.pending >= this.#size) {
-      return Promise.reject(new Error('Semaphore queue is full'));
+      throw new Error('Semaphore queue is full');
     }
     return this.#queue.wait(this.#timeout, 'Semaphore timeout', signal);
+  }
+
+  enter(signal) {
+    try {
+      return this.take(signal) ?? Promise.resolve();
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+
+  cancelPending(reason) {
+    this.#queue.cancelPending(reason);
   }
 
   leave() {
@@ -1510,7 +1566,8 @@ class Semaphore {
   }
 
   async run(fn, signal) {
-    await this.enter(signal);
+    const wait = this.take(signal);
+    if (wait) await wait;
     try {
       return await fn();
     } finally {

@@ -2,7 +2,11 @@
 
 const { execFileSync } = require('node:child_process');
 const os = require('node:os');
+const path = require('node:path');
 const { performance } = require('node:perf_hooks');
+const { Pool, Semaphore } = require('../metautil.js');
+const { semaphoreCases } = require('./cases/semaphore.js');
+const { poolCases } = require('./cases/pool.js');
 
 const WARMUP = 3;
 const ROUNDS = 7;
@@ -11,12 +15,23 @@ const cases = [
   ...require('./cases/async.js'),
   ...require('./cases/events.js'),
   ...require('./cases/collector.js'),
-  ...require('./cases/semaphore.js'),
-  ...require('./cases/pool.js'),
+  ...semaphoreCases(Semaphore, 'semaphore'),
+  ...poolCases(Pool, 'pool'),
   ...require('./cases/structures.js'),
   ...require('./cases/list.js'),
   ...require('./cases/struct.js'),
 ];
+
+const { METAUTIL_BASELINE, IMPRESS_QUEUE } = process.env;
+if (METAUTIL_BASELINE) {
+  const previous = require(path.resolve(METAUTIL_BASELINE));
+  cases.push(...semaphoreCases(previous.Semaphore, 'baseline.semaphore'));
+  cases.push(...poolCases(previous.Pool, 'baseline.pool'));
+}
+if (IMPRESS_QUEUE) {
+  const { Queue } = require(path.resolve(IMPRESS_QUEUE));
+  cases.push(...semaphoreCases(Queue, 'impress'));
+}
 
 let sink = 0;
 
@@ -65,11 +80,13 @@ const measure = async (item) => {
   const opsPerSec = item.ops / (elapsed / 1000);
   const nsPerOp = (elapsed * 1e6) / item.ops;
   let retained = 'n/a';
-  if (typeof item.retain === 'function') {
+  if (item.retain && global.gc) {
+    global.gc();
     const before = process.memoryUsage().heapUsed;
-    keep(await item.retain());
-    if (typeof global.gc === 'function') global.gc();
+    const gate = await item.retain();
+    global.gc();
     retained = process.memoryUsage().heapUsed - before;
+    keep(gate.pending);
   }
   return {
     name: item.name,
@@ -92,8 +109,10 @@ const main = async () => {
   console.log(`rounds: ${ROUNDS}`);
   console.log('');
   console.log('name\tops/s\tns/op\tp95 ms\tretained bytes');
-  for (let i = 0; i < cases.length; i++) {
-    const result = await measure(cases[i]);
+  const filters = process.argv.slice(2);
+  for (const item of cases) {
+    if (filters.length && !filters.some((s) => item.name.includes(s))) continue;
+    const result = await measure(item);
     const ops = Math.round(result.opsPerSec);
     const ns = result.nsPerOp.toFixed(1);
     const p95 = result.p95.toFixed(3);

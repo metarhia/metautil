@@ -1,11 +1,22 @@
 # Benchmarks
 
-`npm run bench` measures the current build. It does not compare two builds
-and it does not fail on a time limit. Pass `--expose-gc` when a retained-heap
-column is required:
+`npm run bench` measures the current build manually. Pass `--expose-gc` to
+measure retained heap and optional substrings to select cases.
 
 ```sh
 node --expose-gc bench/run.js
+npm run bench -- semaphore pool
+```
+
+For a pre-release comparison, point the runner at a local checkout of
+Metautil with Lease support (e.g. ff795f0) and optionally the Impress queue.
+The same runner measures each available operation. Only the timed queue
+workloads apply to Impress because it rejects waits with a zero timeout.
+
+```sh
+METAUTIL_BASELINE=/path/to/metautil-baseline \
+IMPRESS_QUEUE=/path/to/impress/lib/queue.js \
+node --expose-gc bench/run.js semaphore pool impress
 ```
 
 Each case warms up 3 times and records 7 rounds. The table reports the median
@@ -39,6 +50,11 @@ and retain the parents until the chain is dropped.
 `semaphore.queue-64` and `semaphore.queue-16384` report the cost per
 handoff. Each sample transfers one slot through 65,536 queued requests
 in batches of 64 or 16,384. Both include the cost of enqueueing.
+The `timed` variants arm and clear a timer per waiter. Pool workloads
+transfer exclusive leases. The cancellation and expiry cases settle
+4,096 requests each. Expiry includes the 1 ms timer delay. Heap deltas
+use an extra run with GC before and after, keeping the drained queue
+alive. Small or negative values can reflect GC noise.
 
 Do not mix `npm run bench` with `npm test`. A correctness fix is not rejected
 only because it does extra necessary work. Change runtime code for speed only

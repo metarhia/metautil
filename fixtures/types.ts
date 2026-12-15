@@ -17,6 +17,9 @@ const result: Promise<string> = semaphore.run(() => timeoutify(name, 100));
 const ac = new AbortController();
 pool.capture(ac.signal);
 semaphore.enter(ac.signal);
+const wait: Promise<void> | null = semaphore.take(ac.signal);
+semaphore.cancelPending(ac.signal.reason);
+pool.cancelPending();
 
 const dc = collect<{ count: number; name: string }>(['count', 'name'], {
   async validate(data) {
