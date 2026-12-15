@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
+const { getEventListeners } = require('node:events');
 
 const metautil = require('..');
 
@@ -622,4 +623,86 @@ test('EventIterator: throw rejects pending reads and detaches', async () => {
   }
   assert.deepStrictEqual(emitter.eventNames(), []);
   assert.strictEqual((await iterator.next()).done, true);
+});
+
+test('Emitter: abort detaches toPromise and keeps its reason', async () => {
+  const ee = new metautil.Emitter();
+  const ac = new AbortController();
+  const reason = { closed: true };
+  const wait = ee.toPromise('drain', ac.signal);
+  assert.strictEqual(ee.listenerCount('drain'), 1);
+  ac.abort(reason);
+  assert.strictEqual(ee.listenerCount('drain'), 0);
+  assert.strictEqual(getEventListeners(ac.signal, 'abort').length, 0);
+  await ee.emit('drain');
+  await assert.rejects(wait, (error) => error === reason);
+  const late = ee.toPromise('drain', ac.signal);
+  assert.deepStrictEqual(ee.eventNames(), []);
+  await assert.rejects(late, (error) => error === reason);
+});
+
+test('Emitter: event and abort in the same snapshot', async () => {
+  for (const first of ['event', 'abort']) {
+    const ac = new AbortController();
+    const ee = new metautil.Emitter();
+    const abort = () => ac.abort(null);
+    if (first === 'abort') ee.once('close', abort);
+    const wait = ee.toPromise('close', ac.signal);
+    if (first === 'event') ee.once('close', abort);
+    await ee.emit('close', 42);
+    if (first === 'abort') await assert.rejects(wait, (err) => err === null);
+    else assert.strictEqual(await wait, 42);
+    assert.deepStrictEqual(ee.eventNames(), []);
+    assert.strictEqual(getEventListeners(ac.signal, 'abort').length, 0);
+  }
+});
+
+test('Emitter: toPromise cleanup on emit or failed subscription', async () => {
+  const ee = new metautil.Emitter({ maxListeners: 1 });
+  const { signal } = new AbortController();
+  const wait = ee.toPromise('data', signal);
+  await assert.rejects(ee.toPromise('data', signal), /MaxListeners/);
+  assert.strictEqual(getEventListeners(signal, 'abort').length, 1);
+  await ee.emit('data', 1);
+  assert.strictEqual(getEventListeners(signal, 'abort').length, 0);
+  assert.strictEqual(await wait, 1);
+});
+
+test('EventIterator: abort drops buffers and rejects readers', async () => {
+  const ee = new metautil.Emitter();
+  const ac = new AbortController();
+  const data = ee.toAsyncIterable('data', ac.signal);
+  const first = data[Symbol.asyncIterator]();
+  const second = data[Symbol.asyncIterator]();
+  await ee.emit('data', 1);
+  assert.strictEqual((await first.next()).value, 1);
+  const pending = [first.next(), first.next()];
+  const reason = new Error('shutdown');
+  ac.abort(reason);
+  assert.deepStrictEqual(ee.eventNames(), []);
+  assert.strictEqual(getEventListeners(ac.signal, 'abort').length, 0);
+  const late = data[Symbol.asyncIterator]();
+  assert.deepStrictEqual(ee.eventNames(), []);
+  for (const wait of [...pending, second.next(), late.next()]) {
+    await assert.rejects(wait, (err) => err === reason);
+  }
+  for (const it of [first, second, late]) {
+    assert.strictEqual((await it.next()).done, true);
+  }
+});
+
+test('EventIterator: every close path removes abort listeners', async () => {
+  const ee = new metautil.Emitter();
+  const { signal } = new AbortController();
+  const open = (name) =>
+    ee.toAsyncIterable(name, signal)[Symbol.asyncIterator]();
+  await open('error').return();
+  assert.strictEqual(getEventListeners(signal, 'abort').length, 0);
+  await assert.rejects(open('data').throw(new Error('fail')), /fail/);
+  assert.strictEqual(getEventListeners(signal, 'abort').length, 0);
+  const it = open('data');
+  await ee.emit('error', new Error('source'));
+  assert.strictEqual(getEventListeners(signal, 'abort').length, 0);
+  await assert.rejects(it.next(), /source/);
+  assert.deepStrictEqual(ee.eventNames(), []);
 });

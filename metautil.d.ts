@@ -598,9 +598,13 @@ export class Emitter<Events extends object = Record<PropertyKey, unknown>> {
     listener?: Listener<Events[K]>,
   ): void;
 
-  toPromise<K extends keyof Events>(eventName: K): Promise<Events[K]>;
+  toPromise<K extends keyof Events>(
+    eventName: K,
+    signal?: AbortSignal,
+  ): Promise<Events[K]>;
   toAsyncIterable<K extends keyof Events>(
     eventName: K,
+    signal?: AbortSignal,
   ): EventIterable<Events[K]>;
 
   clear(eventName?: keyof Events): void;
