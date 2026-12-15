@@ -409,9 +409,14 @@ pool.add(connection);
 const rows = await pool.run((db) => db.query('SELECT 1'));
 ```
 
-- `constructor({ timeout = 0 } = {})` sets the maximum wait in milliseconds.
-  Zero means no deadline.
+- `constructor({ timeout = 0, maxPending } = {})` sets the maximum wait in
+  milliseconds. Zero means no deadline. The queue has no practical limit
+  by default. Set `maxPending` to cap its length or `0` to reject on contention.
 - `add(resource)` adds a unique resource and serves the oldest waiter first.
+- `remove(resource)` unregisters a free or leased resource and returns whether
+  it existed. An outstanding lease can still be released once, with no effect
+  on a replacement, even if you add the same object again. Existing waiters
+  keep their place and deadline for the next addition.
 - `next()` returns the next free resource without leasing it, or `null`.
 - `run(fn, signal?)` returns a promise for the callback result. It rejects
   with `Pool is empty` if the pool has no resources.
@@ -427,6 +432,32 @@ const rows = await pool.run((db) => db.query('SELECT 1'));
 An optional `AbortSignal` cancels acquisition. Once the resource is leased,
 the callback controls cancellation. The lease stays exclusive until the
 callback settles.
+
+### Migrating a worker pool from 5.x
+
+Register each worker with `add(worker)` when initialization completes.
+Call `remove(worker)` on exit. The application owns startup, replacement,
+and shutdown. An empty pool returns `null` from both `next()` and `capture()`.
+Gate submissions until startup completes and call `cancelPending(reason)`
+if no more replacements will arrive.
+
+`next()` is synchronous. Use it for work that can share a worker. To wait
+when every worker is busy, use `run` with the pool's configured timeout.
+This fallback holds a lease for the entire call. Select `run` directly for
+exclusive work. A previous nonexclusive selection never reserves a worker.
+
+```js
+const dispatch = (pool, invoke, exclusive, signal) => {
+  signal?.throwIfAborted();
+  const worker = exclusive ? null : pool.next();
+  return worker === null ? pool.run(invoke, signal) : invoke(worker);
+};
+```
+
+For manual ownership, `await pool.capture(signal)` handles both immediate
+and queued acquisition. Check for `null`, use `lease.resource`, then call
+`lease.release()` in `finally`. Replace any `pool.release(worker)` calls.
+Calling `.catch()` directly on a synchronous result is invalid.
 
 ## Data structures
 

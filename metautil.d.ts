@@ -180,6 +180,7 @@ export function isInstanceOf(obj: unknown, constrName: string): boolean;
 
 export interface PoolOptions {
   timeout?: number;
+  maxPending?: number;
 }
 
 export class Lease<T = unknown> {
@@ -193,6 +194,7 @@ export class Pool<T = unknown> {
   readonly pending: number;
   next(): T | null;
   add(resource: T): void;
+  remove(resource: T): boolean;
   capture(signal?: AbortSignal): Lease<T> | Promise<Lease<T>> | null;
   cancelPending(reason?: unknown): void;
   release(lease: Lease<T>): void;
