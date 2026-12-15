@@ -312,3 +312,78 @@ test('Objects: safe __proto__ own keys', () => {
   assert.strictEqual(descriptor.value, payload);
   assert.strictEqual({}.a, undefined);
 });
+
+test('getSignature: first argument of handlers with context', () => {
+  const { getSignature } = metautil;
+  const handlers = {
+    method({ text, lang }, context) {
+      return [text, lang, context];
+    },
+    async handle({ text, lang }, context = {}) {
+      return [text, lang, context];
+    },
+  };
+  const regular = function format({ text, lang }, context) {
+    return [text, lang, context];
+  };
+  const asyncFn = async function ({ text, lang } = {}, context) {
+    return [text, lang, context];
+  };
+  const arrow = ({ text, lang }, context) => [text, lang, context];
+  const asyncArrow = async ({ text, lang }, context) => [text, lang, context];
+  for (const fn of [
+    regular,
+    asyncFn,
+    arrow,
+    asyncArrow,
+    ...Object.values(handlers),
+  ]) {
+    assert.deepStrictEqual(getSignature(fn), ['text', 'lang']);
+  }
+  assert.deepStrictEqual(
+    getSignature(({ text }) => text),
+    ['text'],
+  );
+  const handler = ({ text }, context) => [text, context];
+  assert.deepStrictEqual(getSignature(handler), ['text']);
+});
+
+test('getSignature: source keys, aliases and simple defaults', () => {
+  const handler = ({
+    text: value = 'a, }',
+    lang = 'en',
+    flags = [],
+    options = {},
+    count = -1,
+  } = {}) => [value, lang, flags, options, count];
+  handler.toString = () => '() => send({ wrong })';
+  assert.deepStrictEqual(metautil.getSignature(handler), [
+    'text',
+    'lang',
+    'flags',
+    'options',
+    'count',
+  ]);
+});
+
+test('getSignature: ignore function bodies and unsupported patterns', () => {
+  const key = 'name';
+  const handlers = [
+    () => process.send({ x: 1 }),
+    (message) => process.send({ message }),
+    (arg = { x: 1 }) => arg,
+    (arg, { name }) => [arg, name],
+    function send() {
+      return process.send({ x: 1 });
+    },
+    ({ text, ...rest }) => [text, rest],
+    ({ text, meta: { id } }) => [text, id],
+    ({ [key]: value }) => value,
+    ({ text, value = Math.random() }) => [text, value],
+    ([{ text }]) => text,
+    Math.max,
+  ];
+  for (const fn of handlers) {
+    assert.deepStrictEqual(metautil.getSignature(fn), []);
+  }
+});

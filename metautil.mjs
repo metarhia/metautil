@@ -521,11 +521,33 @@ const unflatObject = (source, fields) => {
   return result;
 };
 
+// Match the opening of the first parameter only. Sticky matches below
+// stop at unsupported syntax instead of searching further into the body.
+const PARAMS_START = /^(?:async\s+)?(?:function\b\s*)?(?:[\w$]+\s*)?\(\s*\{\s*/;
+const PARAM_FIELD = /([a-z_$][\w$]*)(?:\s*:\s*[\w$]+)?\s*([,}=])\s*/iy;
+const PARAM_DEFAULT =
+  /(?:'[^'\\]*'|"[^"\\]*"|[-\w$.]+|\{\s*\}|\[\s*\])\s*([,}])\s*/y;
+
 const getSignature = (method) => {
-  const src = method.toString();
-  const signature = between(src, '({', '})');
-  if (signature === '') return [];
-  return signature.split(',').map((s) => s.trim());
+  const src = Function.prototype.toString.call(method);
+  const start = PARAMS_START.exec(src);
+  if (!start) return [];
+  const keys = [];
+  PARAM_FIELD.lastIndex = start[0].length;
+  while (src[PARAM_FIELD.lastIndex] !== '}') {
+    const field = PARAM_FIELD.exec(src);
+    if (!field) return [];
+    keys.push(field[1]);
+    if (field[2] === '}') break;
+    if (field[2] === '=') {
+      PARAM_DEFAULT.lastIndex = PARAM_FIELD.lastIndex;
+      const value = PARAM_DEFAULT.exec(src);
+      if (!value) return [];
+      if (value[1] === '}') break;
+      PARAM_FIELD.lastIndex = PARAM_DEFAULT.lastIndex;
+    }
+  }
+  return keys;
 };
 
 const namespaceByPath = (namespace, path) => {

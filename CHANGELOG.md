@@ -4,6 +4,9 @@
 
 ### 6.x API changes
 
+- `getSignature` reads only the first destructured parameter and returns
+  source keys even with aliases, defaults or additional arguments. It
+  ignores object literals in the function body.
 - `timeout`, `delay`, `timeoutify`, `Pool`, `Semaphore` and `Collector` require
   integer milliseconds in the range 0 to 2147483647. Check converted
   durations before passing them to these APIs.
