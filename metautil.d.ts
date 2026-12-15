@@ -194,6 +194,7 @@ export class Pool<T = unknown> {
   next(): T | null;
   add(resource: T): void;
   capture(signal?: AbortSignal): Lease<T> | Promise<Lease<T>> | null;
+  cancelPending(reason?: unknown): void;
   release(lease: Lease<T>): void;
   isFree(resource: T): boolean;
   run<R>(fn: (resource: T) => R, signal?: AbortSignal): Promise<Awaited<R>>;
@@ -244,7 +245,9 @@ export class Semaphore {
   readonly size: number;
   readonly empty: boolean;
   readonly pending: number;
+  take(signal?: AbortSignal): Promise<void> | null;
   enter(signal?: AbortSignal): Promise<void>;
+  cancelPending(reason?: unknown): void;
   leave(): void;
   run<R>(fn: () => R, signal?: AbortSignal): Promise<Awaited<R>>;
 }

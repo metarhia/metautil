@@ -421,6 +421,8 @@ const rows = await pool.run((db) => db.query('SELECT 1'));
   Release a manually captured lease exactly once, usually in `finally`.
 - `isFree(resource)` reports whether a resource is available.
 - `pending` counts waiting requests.
+- `cancelPending(reason?)` rejects all queued captures. Active leases stay
+  valid and the pool accepts new requests.
 
 An optional `AbortSignal` cancels acquisition. Once the resource is leased,
 the callback controls cancellation. The lease stays exclusive until the
@@ -1050,13 +1052,35 @@ const results = await Promise.all(
   waits indefinitely when there is room in the queue.
 - `counter` counts free slots, `pending` counts queued requests and `empty`
   is true when all slots are free. These properties are read-only.
-- `enter(signal?)` waits for one slot. An optional `AbortSignal` cancels a
-  pending acquisition and rejects it with the signal's reason.
+- `take(signal?)` acquires a free slot synchronously and returns `null`.
+  Only a queued request returns a promise. A full queue throws immediately.
+  An already aborted signal throws its reason before acquiring a slot.
+- `enter(signal?)` always returns a promise for the same acquisition,
+  including immediate success and failure.
+- `cancelPending(reason?)` rejects everyone waiting with the given reason
+  (default `AbortError`). It leaves active slots and future admissions alone.
 - `leave()` passes a slot to the oldest waiter or returns it to the semaphore.
-  Pair each successful manual `enter()` with one `leave()` in `finally`.
+  Pair each successful manual acquisition with one `leave()` in `finally`.
 
-`run` accepts the same signal as `enter`. If work has already started, pass
-the signal to the operation itself to support cancellation.
+```js
+const wait = semaphore.take(signal);
+if (wait) await wait;
+try {
+  await perform();
+} finally {
+  semaphore.leave();
+}
+```
+
+All three acquisition methods reject a cancelled wait with `signal.reason`.
+`run` starts the callback immediately when a slot is free. To limit how long
+a caller waits for a response, use `timeoutify(semaphore.run(work), ms)`.
+The slot stays occupied until `work` settles. Pass the signal into the work
+itself if it supports cancellation.
+
+If a project's zero timeout means immediate refusal, configure
+`size: timeout === 0 ? 0 : size`. During shutdown, stop new submissions
+in the application before calling `cancelPending`.
 
 ## Strings utilities
 
