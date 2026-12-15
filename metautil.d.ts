@@ -178,28 +178,25 @@ export function isInstanceOf(obj: unknown, constrName: string): boolean;
 
 // Submodule: pool
 
-export interface QueueElement {
-  resolve: () => void;
-  timer: NodeJS.Timeout | null;
-}
-
 export interface PoolOptions {
   timeout?: number;
 }
 
-export class Lease {
-  constructor(resource: unknown, release: () => void);
-  readonly resource: unknown;
+export class Lease<T = unknown> {
+  constructor(resource: T, release: () => void);
+  readonly resource: T;
   release(): void;
 }
 
-export class Pool {
+export class Pool<T = unknown> {
   constructor(options?: PoolOptions);
-  next(): unknown | null;
-  add(resource: unknown): void;
-  capture(): Lease | Promise<Lease> | null;
-  release(lease: Lease): void;
-  isFree(resource: unknown): boolean;
+  readonly pending: number;
+  next(): T | null;
+  add(resource: T): void;
+  capture(signal?: AbortSignal): Lease<T> | Promise<Lease<T>> | null;
+  release(lease: Lease<T>): void;
+  isFree(resource: T): boolean;
+  run<R>(fn: (resource: T) => R, signal?: AbortSignal): Promise<Awaited<R>>;
 }
 
 // Submodule: result
@@ -241,14 +238,15 @@ export interface SemaphoreOptions {
 
 export class Semaphore {
   constructor(options: SemaphoreOptions);
-  concurrency: number;
-  counter: number;
-  timeout: number;
-  size: number;
+  readonly concurrency: number;
+  readonly counter: number;
+  readonly timeout: number;
+  readonly size: number;
   readonly empty: boolean;
-  queue: Array<QueueElement>;
-  enter(): Promise<void>;
+  readonly pending: number;
+  enter(signal?: AbortSignal): Promise<void>;
   leave(): void;
+  run<R>(fn: () => R, signal?: AbortSignal): Promise<Awaited<R>>;
 }
 
 // Submodule: strings

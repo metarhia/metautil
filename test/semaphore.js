@@ -53,7 +53,7 @@ test('Semaphore timeout', async () => {
   await semaphore.enter();
   await assert.rejects(semaphore.enter(), { message: 'Semaphore timeout' });
   assert.strictEqual(semaphore.counter, 0);
-  assert.strictEqual(semaphore.queue.length, 0);
+  assert.strictEqual(semaphore.pending, 0);
   assert.strictEqual(semaphore.empty, false);
 });
 
@@ -62,7 +62,7 @@ test('Semaphore: hand-off, full queue, and waiter timeouts', async () => {
   await semaphore.enter();
   const first = semaphore.enter();
   const rest = [semaphore.enter(), semaphore.enter()];
-  assert.strictEqual(semaphore.queue.length, 3);
+  assert.strictEqual(semaphore.pending, 3);
   await assert.rejects(semaphore.enter(), {
     message: 'Semaphore queue is full',
   });
@@ -71,7 +71,7 @@ test('Semaphore: hand-off, full queue, and waiter timeouts', async () => {
   const expected = { message: 'Semaphore timeout' };
   await Promise.all(rest.map((waiting) => assert.rejects(waiting, expected)));
   assert.strictEqual(semaphore.counter, 0);
-  assert.strictEqual(semaphore.queue.length, 0);
+  assert.strictEqual(semaphore.pending, 0);
 });
 
 test('Semaphore real life usage', async () => {
@@ -100,7 +100,7 @@ test('Semaphore real life usage', async () => {
   assert.strictEqual(completed, 7);
   assert.strictEqual(rejected, 13);
   assert.strictEqual(semaphore.empty, true);
-  assert.strictEqual(semaphore.queue.length, 0);
+  assert.strictEqual(semaphore.pending, 0);
   assert.strictEqual(semaphore.counter, concurrency);
 });
 
@@ -123,7 +123,7 @@ test('Semaphore: timeout zero never creates 0ms expiry', async (t) => {
   t.mock.timers.tick(1000);
   await Promise.resolve();
   assert.strictEqual(entered, false);
-  assert.strictEqual(semaphore.queue.length, 1);
+  assert.strictEqual(semaphore.pending, 1);
   semaphore.leave();
   await waiting;
   semaphore.leave();
@@ -166,7 +166,7 @@ test('Semaphore: timeouts remove specific waiter', async (t) => {
   t.mock.timers.tick(50);
   await assert.rejects(first, { message: 'Semaphore timeout' });
   assert.strictEqual(secondDone, false);
-  assert.strictEqual(semaphore.queue.length, 1);
+  assert.strictEqual(semaphore.pending, 1);
   semaphore.leave();
   await second;
   assert.strictEqual(secondDone, true);
@@ -230,7 +230,7 @@ test('Semaphore: high contention returns to empty', async () => {
   }
   await Promise.all(tasks);
   assert.strictEqual(semaphore.counter, 8);
-  assert.strictEqual(semaphore.queue.length, 0);
+  assert.strictEqual(semaphore.pending, 0);
   assert.strictEqual(semaphore.empty, true);
 });
 
@@ -253,4 +253,72 @@ test('Semaphore: no duplicate handoff after timeout', async (t) => {
   assert.strictEqual(settled, 1);
   assert.strictEqual(semaphore.counter, 1);
   t.mock.timers.reset();
+});
+
+test('Semaphore: run holds the slot until work settles', async () => {
+  const semaphore = new Semaphore({ concurrency: 1, size: 1 });
+  const order = [];
+  const job = semaphore.run(async () => {
+    order.push('first');
+    await Promise.resolve();
+    order.push('end');
+    throw new Error('failed');
+  });
+  const next = semaphore.run(() => {
+    order.push('second');
+    return 42;
+  });
+  assert.strictEqual(semaphore.pending, 1);
+  await assert.rejects(job, /failed/);
+  assert.strictEqual(await next, 42);
+  assert.deepStrictEqual(order, ['first', 'end', 'second']);
+  await assert.rejects(
+    semaphore.run(() => {
+      throw new Error('sync');
+    }),
+    /sync/,
+  );
+  assert.strictEqual(semaphore.empty, true);
+});
+
+test('Semaphore: cancellation unlinks middle and tail waiters', async (t) => {
+  t.mock.timers.enable(['setTimeout']);
+  const semaphore = new Semaphore({ concurrency: 1, size: 3, timeout: 50 });
+  const controller = new AbortController();
+  await semaphore.enter();
+  const first = semaphore.enter();
+  const second = semaphore.enter(controller.signal);
+  const third = semaphore.enter(controller.signal);
+  const reason = new Error('stop');
+  controller.abort(reason);
+  await assert.rejects(second, (error) => error === reason);
+  await assert.rejects(third, (error) => error === reason);
+  assert.strictEqual(semaphore.pending, 1);
+  const last = semaphore.enter();
+  semaphore.leave();
+  await first;
+  assert.strictEqual(semaphore.pending, 1);
+  semaphore.leave();
+  await last;
+  semaphore.leave();
+  t.mock.timers.tick(100);
+  await assert.rejects(semaphore.enter(controller.signal), /stop/);
+  assert.strictEqual(semaphore.pending, 0);
+  assert.strictEqual(semaphore.empty, true);
+});
+
+test('Semaphore: handoff removes abort listeners and timers', async (t) => {
+  t.mock.timers.enable(['setTimeout']);
+  const semaphore = new Semaphore({ concurrency: 1, size: 1, timeout: 20 });
+  const controller = new AbortController();
+  await semaphore.enter();
+  const waiting = semaphore.enter(controller.signal);
+  semaphore.leave();
+  controller.abort();
+  t.mock.timers.tick(50);
+  await waiting;
+  assert.strictEqual(semaphore.counter, 0);
+  assert.strictEqual(semaphore.pending, 0);
+  semaphore.leave();
+  assert.strictEqual(semaphore.empty, true);
 });

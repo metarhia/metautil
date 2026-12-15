@@ -284,3 +284,59 @@ test('Pool: zero available causes no false free state', async () => {
   assert.strictEqual(pool.isFree(resources[0]), true);
   assert.strictEqual(pool.isFree(resources[1]), true);
 });
+
+test('Pool: run releases its lease on return, throw or rejection', async () => {
+  const pool = new metautil.Pool();
+  await assert.rejects(
+    pool.run(() => 1),
+    /empty/,
+  );
+  pool.add(7);
+  assert.strictEqual(await pool.run((n) => n + 1), 8);
+  const reason = new Error('failed');
+  await assert.rejects(
+    pool.run(() => {
+      throw reason;
+    }),
+    (error) => error === reason,
+  );
+  const job = pool.run(async (n) => {
+    assert.strictEqual(pool.isFree(n), false);
+    await Promise.resolve();
+    throw reason;
+  });
+  const next = pool.run((n) => n);
+  assert.strictEqual(pool.pending, 1);
+  await assert.rejects(job, (error) => error === reason);
+  assert.strictEqual(await next, 7);
+  assert.strictEqual(pool.pending, 0);
+  assert.strictEqual(pool.isFree(7), true);
+});
+
+test('Pool: cancelled waiters never capture resources', async () => {
+  const pool = new metautil.Pool({ timeout: 1000 });
+  const controller = new AbortController();
+  pool.add('a');
+  const held = await pool.capture();
+  const cancelled = pool.capture(controller.signal);
+  const next = pool.capture();
+  controller.abort();
+  await assert.rejects(cancelled, (err) => err === controller.signal.reason);
+  assert.strictEqual(pool.pending, 1);
+  held.release();
+  const lease = await next;
+  assert.strictEqual(lease.resource, 'a');
+  lease.release();
+  await assert.rejects(pool.capture(controller.signal), { name: 'AbortError' });
+  assert.strictEqual(pool.isFree('a'), true);
+});
+
+test('Pool: resource identity includes NaN and timeout is validated', () => {
+  const pool = new metautil.Pool();
+  pool.add(NaN);
+  assert.strictEqual(pool.isFree(NaN), true);
+  assert.throws(() => pool.add(NaN), /duplicates/);
+  for (const timeout of [-1, Infinity, NaN]) {
+    assert.throws(() => new metautil.Pool({ timeout }), /timeout/);
+  }
+});

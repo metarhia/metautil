@@ -399,37 +399,32 @@ Exclusive handle returned by `Pool.capture()`. Holds a pool resource until
 
 ## Class `Pool`
 
-Round-robin pool of reusable resources. `next()` peeks at the next free
-item without capturing it. `capture()` takes an exclusive `Lease` (waits
-when all items are busy, optionally timing out).
-
-- `constructor(options?: PoolOptions)`
-  - `options.timeout?: number` — max wait for `capture()` when no free
-    items; `0` (default) waits indefinitely
-- `add(resource: unknown): void`
-- `next(): unknown | null` — next free resource without capturing
-- `capture(): Lease | Promise<Lease> | null`
-- `release(lease: Lease): void`
-- `isFree(resource: unknown): boolean`
+A round-robin pool of reusable resources. Use `run` for scoped work.
+The pool releases the resource when the callback completes, throws or
+returns a promise that settles.
 
 ```js
-const pool = new Pool();
-const obj1 = { a: 1 };
-const obj2 = { a: 2 };
-const obj3 = { a: 3 };
-pool.add(obj1);
-pool.add(obj2);
-pool.add(obj3);
-
-console.log(pool.isFree(obj1)); // true
-const lease = await pool.capture();
-console.log(lease.resource === obj1); // true
-console.log(pool.isFree(obj1)); // false
-console.log(pool.next()); // { a: 2 }
-pool.release(lease);
-// or: lease.release();
-console.log(pool.isFree(obj1)); // true
+const pool = new Pool({ timeout: 1000 });
+pool.add(connection);
+const rows = await pool.run((db) => db.query('SELECT 1'));
 ```
+
+- `constructor({ timeout = 0 } = {})` sets the maximum wait in milliseconds.
+  Zero means no deadline.
+- `add(resource)` adds a unique resource and serves the oldest waiter first.
+- `next()` returns the next free resource without leasing it, or `null`.
+- `run(fn, signal?)` returns a promise for the callback result. It rejects
+  with `Pool is empty` if the pool has no resources.
+- `capture(signal?)` returns a lease immediately, a promise for a lease when
+  all resources are busy, or `null` when the pool has no resources.
+- `release(lease)` and `lease.release()` return the resource to the pool.
+  Release a manually captured lease exactly once, usually in `finally`.
+- `isFree(resource)` reports whether a resource is available.
+- `pending` counts waiting requests.
+
+An optional `AbortSignal` cancels acquisition. Once the resource is leased,
+the callback controls cancellation. The lease stays exclusive until the
+callback settles.
 
 ## Data structures
 
@@ -1035,29 +1030,33 @@ const player = { name: 'Marcus', score: 1500, socket };
 const playerState = projection(player, ['name', 'score']);
 ```
 
-## Class Semaphore
+## Class `Semaphore`
 
-- `constructor(options: SemaphoreOptions)`
-  - `options.concurrency: number`
-  - `options.size?: number`
-  - `options.timeout?: number` — max wait in queue; `0` (default) waits
-    indefinitely
-- `concurrency: number`
-- `counter: number`
-- `timeout: number`
-- `size: number`
-- `readonly empty: boolean` — no queued waiters and all slots free
-- `queue: Array<QueueElement>`
-- `enter(): Promise<void>`
-- `leave(): void`
+Limit the number of concurrent operations with `run(fn, signal?)`. It
+returns a promise and releases the slot after the callback settles,
+including on failure.
 
 ```js
-const options = { concurrency: 3, size: 4, timeout: 1500 };
-const semaphore = new Semaphore(options);
-await semaphore.enter();
-// Do something
-semaphore.leave();
+const semaphore = new Semaphore({ concurrency: 3, size: 20, timeout: 1500 });
+const results = await Promise.all(
+  jobs.map((job) => semaphore.run(() => processJob(job))),
+);
 ```
+
+- `concurrency` is the positive integer number of slots.
+- `size` is the maximum number of queued requests. The default of `0`
+  rejects immediately when all slots are taken.
+- `timeout` limits time in the queue in milliseconds. The default of `0`
+  waits indefinitely when there is room in the queue.
+- `counter` counts free slots, `pending` counts queued requests and `empty`
+  is true when all slots are free. These properties are read-only.
+- `enter(signal?)` waits for one slot. An optional `AbortSignal` cancels a
+  pending acquisition and rejects it with the signal's reason.
+- `leave()` passes a slot to the oldest waiter or returns it to the semaphore.
+  Pair each successful manual `enter()` with one `leave()` in `finally`.
+
+`run` accepts the same signal as `enter`. If work has already started, pass
+the signal to the operation itself to support cancellation.
 
 ## Strings utilities
 

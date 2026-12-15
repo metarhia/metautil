@@ -83,6 +83,23 @@ test('Browser: exports exactly the shared public API', async () => {
   }
 });
 
+test('Browser: scoped work releases resources on failure', async () => {
+  const { Pool, Semaphore } = await import('../metautil.mjs');
+  const pool = new Pool();
+  const semaphore = new Semaphore({ concurrency: 1 });
+  pool.add('db');
+  await assert.rejects(
+    semaphore.run(() =>
+      pool.run(async (resource) => {
+        throw new Error(resource);
+      }),
+    ),
+    /db/,
+  );
+  assert.strictEqual(pool.isFree('db'), true);
+  assert.strictEqual(semaphore.empty, true);
+});
+
 test('Browser: core behavior agrees with CJS', async () => {
   const browser = await import('../metautil.mjs');
   const node = require('..');
