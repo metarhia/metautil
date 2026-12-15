@@ -45,14 +45,14 @@
     "fix": "eslint . --fix && prettier --write \"**/*.js\" \"**/*.json\" \"**/*.md\" \"**/*.ts\""
   },
   "devDependencies": {
-    "@types/node": "^25.9.3",
-    "eslint": "^9.39.4",
-    "eslint-config-metarhia": "^9.1.9",
-    "metarhia-build": "^0.0.2",
-    "metaskills": "^1.0.4",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
+    "eslint-config-metarhia": "^10.0.1",
+    "metarhia-build": "^0.0.3",
+    "metaskills": "^1.0.6",
     "metatests": "^0.9.3",
-    "prettier": "^3.8.4",
-    "typescript": "^5.9.3"
+    "prettier": "^3.10.3",
+    "typescript": "^7.0.2"
   },
   "overrides": {
     "minimatch": "^11.0.1"
