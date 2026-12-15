@@ -38,6 +38,11 @@
 
 ## Async utilities
 
+Use integer milliseconds from 0 to 2147483647 for `timeout`, `delay`,
+`timeoutify`, `Semaphore`, `Pool` and `Collector`. Invalid durations cause a
+`TypeError` (a rejection for promise helpers). Zero schedules a timer in
+the three promise helpers and disables the deadline in the three classes.
+
 - `toBool = [() => true, () => false]`
   - Example: `const created = await mkdir(path).then(...toBool);`
 - `timeout(msec: number, signal?: AbortSignal): Promise<void>`

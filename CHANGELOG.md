@@ -4,6 +4,9 @@
 
 ### 6.x API changes
 
+- `timeout`, `delay`, `timeoutify`, `Pool`, `Semaphore` and `Collector` require
+  integer milliseconds in the range 0 to 2147483647. Check converted
+  durations before passing them to these APIs.
 - `Pool.remove(resource)` retires a registration even while leased.
   `maxPending` optionally limits the number of queued captures. See the
   README for migrating worker selection and exclusive leases from 5.x.

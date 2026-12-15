@@ -145,6 +145,15 @@ const projection = (source, fields) => {
   return result;
 };
 
+// timers.js
+
+// Larger delays overflow the signed 32-bit timer range in Node and browsers.
+const validateDuration = (msec, name = 'msec') => {
+  if (!Number.isInteger(msec) || msec < 0 || msec > 2147483647) {
+    throw new TypeError(`${name} must be an integer from 0 to 2147483647 ms`);
+  }
+};
+
 // async.js
 
 const toBool = [() => true, () => false];
@@ -154,13 +163,14 @@ const timeoutError = (msec) =>
 
 const abortable = (msec, signal, onElapsed) =>
   new Promise((resolve, reject) => {
+    if (signal?.aborted) return void reject(signal.reason);
+    validateDuration(msec);
     if (signal === null) {
       setTimeout(() => {
         onElapsed(resolve, reject);
       }, msec);
       return;
     }
-    if (signal.aborted) return void reject(signal.reason);
     let timer = null;
     const onAbort = () => {
       clearTimeout(timer);
@@ -186,14 +196,20 @@ const delay = (msec, signal = null) =>
 
 const timeoutify = (promise, msec) =>
   new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(timeoutError(msec));
-    }, msec);
+    let timer = null;
     const settleWith = (settle) => (value) => {
+      if (timer === null) return;
       clearTimeout(timer);
+      timer = null;
       settle(value);
     };
+    // Observe late rejections even when the requested duration is invalid.
     Promise.resolve(promise).then(settleWith(resolve), settleWith(reject));
+    validateDuration(msec);
+    timer = setTimeout(() => {
+      timer = null;
+      reject(timeoutError(msec));
+    }, msec);
   });
 
 const createDeferred = (fn) => ({ fn, timer: null, args: null });
@@ -559,6 +575,7 @@ class Collector {
   constructor(keys, options = {}) {
     const { exact = true, reassign = false, timeout = 0 } = options;
     const { defaults = {}, validate = null } = options;
+    validateDuration(timeout, 'Collector timeout');
     const expected = new Set();
     for (const key of keys) {
       if (typeof key !== 'string') throw new TypeError('Expected string key');
@@ -573,9 +590,6 @@ class Collector {
     this.#timeout = timeout;
     this.defaults = defaults ?? {};
     this.validate = validate;
-    if (!Number.isFinite(timeout) || timeout < 0) {
-      throw new TypeError('Collector timeout must be a finite number >= 0');
-    }
     if (timeout > 0) this.#timer = setTimeout(() => this.#expire(), timeout);
     if (expected.size === 0) this.#complete();
   }
@@ -1314,9 +1328,7 @@ class Pool {
   #available = 0;
 
   constructor({ timeout = 0, maxPending = Number.MAX_SAFE_INTEGER } = {}) {
-    if (!Number.isFinite(timeout) || timeout < 0) {
-      throw new TypeError('Pool timeout must be a finite number >= 0');
-    }
+    validateDuration(timeout, 'Pool timeout');
     if (!Number.isSafeInteger(maxPending) || maxPending < 0) {
       throw new TypeError('Pool maxPending must be a nonnegative safe integer');
     }
@@ -1522,9 +1534,7 @@ class Semaphore {
     if (!Number.isSafeInteger(size) || size < 0) {
       throw new TypeError('Semaphore size must be a nonnegative safe integer');
     }
-    if (!Number.isFinite(timeout) || timeout < 0) {
-      throw new TypeError('Semaphore timeout must be a finite number >= 0');
-    }
+    validateDuration(timeout, 'Semaphore timeout');
     this.#concurrency = concurrency;
     this.#counter = concurrency;
     this.#timeout = timeout;
