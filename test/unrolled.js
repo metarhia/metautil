@@ -85,13 +85,13 @@ test('UnrolledNode: clear drops remaining items', () => {
   assert.strictEqual(node.dequeue(), 'c');
 });
 
-test('NodePool: acquire uses prefilled instances then factory', () => {
+test('NodePool: node storage grows on demand', () => {
   let created = 0;
   const pool = new NodePool(2, () => {
     created++;
     return { id: created };
   });
-  assert.strictEqual(created, 2);
+  assert.strictEqual(created, 0);
   const a = pool.acquire();
   const b = pool.acquire();
   assert.strictEqual(a.id, 1);
@@ -294,14 +294,45 @@ test('UnrolledList: fromArray', () => {
   assert.strictEqual(empty.size, 0);
 });
 
-test('NodePool: prefilled factory order preserved', () => {
-  let created = 0;
-  const pool = new NodePool(2, () => {
-    created++;
-    return created;
-  });
-  assert.strictEqual(pool.acquire(), 1);
-  assert.strictEqual(pool.acquire(), 2);
+test('NodePool: recently released nodes are reused first', () => {
+  const pool = new NodePool(2, () => ({}));
+  const a = pool.acquire();
+  const b = pool.acquire();
+  pool.release(a);
+  pool.release(b);
+  assert.strictEqual(pool.acquire(), b);
+  assert.strictEqual(pool.acquire(), a);
+});
+
+test('UnrolledList: invalid sizes fail at construction', () => {
+  for (const nodeSize of [0, -1, 1.1, NaN, Infinity, 2 ** 32]) {
+    assert.throws(() => new UnrolledList({ nodeSize }), /nodeSize/);
+  }
+  for (const poolSize of [-1, 1.1, NaN, Infinity]) {
+    assert.throws(() => new UnrolledList({ poolSize }), /poolSize/);
+  }
+});
+
+test('UnrolledList: search and iteration use only live slots', () => {
+  const list = UnrolledList.fromArray([1, 2, 3, NaN, 0], { nodeSize: 2 });
+  list.dequeue();
+  assert.strictEqual(list.includes(1), false);
+  assert.strictEqual(list.includes(undefined), false);
+  assert.strictEqual(list.includes(NaN), true);
+  assert.strictEqual(list.includes(-0), true);
+  list.enqueue(undefined);
+  assert.strictEqual(list.includes(undefined), true);
+  const expected = [2, 3, NaN, 0, undefined];
+  assert.deepStrictEqual(list.toArray(), expected);
+  assert.deepStrictEqual([...list], expected);
+  assert.strictEqual(list.size, expected.length);
+  assert.strictEqual(list.dequeue(), 2);
+  list.enqueue(4);
+  assert.deepStrictEqual([...list], [3, NaN, 0, undefined, 4]);
+  list.clear();
+  assert.deepStrictEqual([...list], []);
+  assert.deepStrictEqual(list.toArray(), []);
+  assert.strictEqual(list.includes(undefined), false);
 });
 
 test('UnrolledList: repeated empty/refill', () => {

@@ -7,5 +7,5 @@
     "baseUrl": ".",
     "preserveWatchOutput": true
   },
-  "include": ["*.d.ts"]
+  "include": ["*.d.ts", "fixtures/types.ts"]
 }

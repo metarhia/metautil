@@ -59,6 +59,8 @@ test('CircularBuffer: at', () => {
   assert.strictEqual(buf.at(-2), 20);
   assert.strictEqual(buf.at(3), undefined);
   assert.strictEqual(buf.at(-4), undefined);
+  assert.strictEqual(buf.at(1.5), undefined);
+  assert.strictEqual(buf.at('1'), undefined);
 });
 
 test('CircularBuffer: at after wrap', () => {

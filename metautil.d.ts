@@ -347,16 +347,17 @@ export class List<T> {
   map<U>(fn: (value: T, index: number) => U): List<U>;
   flatMap<U>(fn: (value: T) => Iterable<U>): List<U>;
   filter(fn: (value: T, index: number) => unknown): List<T>;
+  reduce(fn: (acc: T, value: T, index: number) => T): T;
   reduce<U>(fn: (acc: U, value: T, index: number) => U, initial: U): U;
   some(fn: (value: T, index: number) => unknown): boolean;
   every(fn: (value: T, index: number) => unknown): boolean;
   find(fn: (value: T, index: number) => unknown): T | undefined;
   findIndex(fn: (value: T, index: number) => unknown): number;
 
-  sum(fn: (value: T) => number): number;
-  avg(fn: (value: T) => number): number;
-  min(compare: (a: T, b: T) => number): T | undefined;
-  max(compare: (a: T, b: T) => number): T | undefined;
+  sum(fn?: (value: T) => number): number;
+  avg(fn?: (value: T) => number): number;
+  min(compare?: (a: T, b: T) => number): T | undefined;
+  max(compare?: (a: T, b: T) => number): T | undefined;
 
   isEmpty(): boolean;
   clear(): void;
@@ -458,7 +459,7 @@ export interface UnrolledListOptions {
   poolSize?: number;
 }
 
-export class UnrolledList<T = unknown> {
+export class UnrolledList<T = unknown> implements Iterable<T> {
   readonly size: number;
   constructor(options?: UnrolledListOptions);
   static fromArray<T>(
@@ -469,6 +470,9 @@ export class UnrolledList<T = unknown> {
   dequeue(): T | undefined;
   peek(): T | undefined;
   isEmpty(): boolean;
+  includes(value: T): boolean;
+  toArray(): T[];
+  [Symbol.iterator](): IterableIterator<T>;
   clear(): void;
 }
 

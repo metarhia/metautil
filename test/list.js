@@ -464,6 +464,15 @@ test('List: includes', () => {
   assert.strictEqual(list.includes(5), false);
 });
 
+test('List: includes uses SameValueZero, indexOf stays strict', () => {
+  assert.strictEqual(List.of(1, NaN).includes(NaN), true);
+  assert.strictEqual(List.of(1, 2).includes(NaN), false);
+  assert.strictEqual(List.of(0).includes(-0), true);
+  assert.strictEqual(List.of(-0).includes(0), true);
+  assert.strictEqual(List.of(NaN).indexOf(NaN), -1);
+  assert.strictEqual(List.of(NaN).lastIndexOf(NaN), -1);
+});
+
 test('List: indexOf and lastIndexOf', () => {
   const list = List.fromArray([1, 2, 3, 2, 1]);
   assert.strictEqual(list.indexOf(2), 1);
@@ -569,6 +578,35 @@ test('List: reduce', () => {
   const list = List.fromArray([1, 2, 3, 4]);
   const sum = list.reduce((acc, v) => acc + v, 0);
   assert.strictEqual(sum, 10);
+});
+
+test('List: reduce without initial value seeds from first element', () => {
+  const indexes = [];
+  const sum = List.of(1, 2, 3).reduce((acc, v, i) => {
+    indexes.push(i);
+    return acc + v;
+  });
+  assert.strictEqual(sum, 6);
+  assert.deepStrictEqual(indexes, [1, 2]);
+  assert.strictEqual(
+    List.of(7).reduce(() => 0),
+    7,
+  );
+  assert.throws(() => new List().reduce((acc, v) => acc + v), {
+    name: 'TypeError',
+    message: 'List is empty',
+  });
+  assert.strictEqual(
+    new List().reduce((acc, v) => acc + v, 42),
+    42,
+  );
+});
+
+test('List: reduce with explicit undefined initial value', () => {
+  assert.deepStrictEqual(
+    List.of(1, 2).reduce((acc, v) => [acc, v], undefined),
+    [[undefined, 1], 2],
+  );
 });
 
 test('List: some and every', () => {

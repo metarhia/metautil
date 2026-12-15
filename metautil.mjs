@@ -1380,7 +1380,7 @@ class CircularBuffer {
     const circular = new CircularBuffer();
     const { length } = values;
     let capacity = INITIAL_CAPACITY;
-    while (capacity <= length) capacity *= 2;
+    while (capacity < length) capacity *= 2;
     const buffer = new Array(capacity);
     for (let i = 0; i < length; i++) buffer[i] = values[i];
     circular.#buffer = buffer;
@@ -1443,7 +1443,7 @@ class CircularBuffer {
   at(index) {
     const size = this.#size;
     const i = index < 0 ? size + index : index;
-    const inRange = i >= 0 && i < size;
+    const inRange = Number.isInteger(index) && i >= 0 && i < size;
     const mask = this.#buffer.length - 1;
     return inRange ? this.#buffer[(this.#head + i) & mask] : undefined;
   }
@@ -1456,11 +1456,10 @@ class CircularBuffer {
     const buffer = this.#buffer;
     const mask = buffer.length - 1;
     const head = this.#head;
+    const findNaN = Number.isNaN(value);
     for (let i = 0; i < this.#size; i++) {
       const item = buffer[(head + i) & mask];
-      const same = item === value;
-      const bothNaN = Number.isNaN(item) && Number.isNaN(value);
-      if (same || bothNaN) return true;
+      if (item === value || (findNaN && Number.isNaN(item))) return true;
     }
     return false;
   }
@@ -1577,8 +1576,7 @@ class Deque {
   }
 
   reduce(fn, ...rest) {
-    if (rest.length === 0) return this.#buffer.reduce(fn);
-    return this.#buffer.reduce(fn, rest[0]);
+    return this.#buffer.reduce(fn, ...rest);
   }
 
   clear() {
@@ -1682,8 +1680,7 @@ class Stack {
   }
 
   reduce(fn, ...rest) {
-    if (rest.length === 0) return this.#buffer.reduce(fn);
-    return this.#buffer.reduce(fn, rest[0]);
+    return this.#buffer.reduce(fn, ...rest);
   }
 
   clear() {
@@ -1827,16 +1824,7 @@ class List {
     for (let i = 0; i < length; i++) {
       let node = lists[i].#head;
       while (node !== null) {
-        const item = new ListNode(node.value);
-        const tail = result.#tail;
-        if (tail === null) {
-          result.#head = item;
-        } else {
-          tail.next = item;
-          item.prev = tail;
-        }
-        result.#tail = item;
-        result.#size++;
+        result.#push(node.value);
         node = node.next;
       }
     }
@@ -1889,53 +1877,26 @@ class List {
     this.#size += count;
   }
 
+  #push(value) {
+    const item = new ListNode(value);
+    this.#attach(item, item, 1, null);
+  }
+
   static #copyFrom(node, count) {
     const { head, tail, size } = ListNode.copy(node, count);
     return List.#create(head, tail, size);
   }
 
   append(...values) {
-    const { length } = values;
-    if (length === 0) return;
-    const head = new ListNode(values[0]);
-    let tail = head;
-    for (let i = 1; i < length; i++) {
-      const node = new ListNode(values[i]);
-      node.prev = tail;
-      tail.next = node;
-      tail = node;
-    }
-    const last = this.#tail;
-    if (last === null) {
-      this.#head = head;
-    } else {
-      last.next = head;
-      head.prev = last;
-    }
-    this.#tail = tail;
-    this.#size += length;
+    if (values.length === 0) return;
+    const { head, tail, size } = ListNode.fromArray(values);
+    this.#attach(head, tail, size, null);
   }
 
   prepend(...values) {
-    const { length } = values;
-    if (length === 0) return;
-    const head = new ListNode(values[0]);
-    let tail = head;
-    for (let i = 1; i < length; i++) {
-      const node = new ListNode(values[i]);
-      node.prev = tail;
-      tail.next = node;
-      tail = node;
-    }
-    const first = this.#head;
-    if (first === null) {
-      this.#tail = tail;
-    } else {
-      tail.next = first;
-      first.prev = tail;
-    }
-    this.#head = head;
-    this.#size += length;
+    if (values.length === 0) return;
+    const { head, tail, size } = ListNode.fromArray(values);
+    this.#attach(head, tail, size, this.#head);
   }
 
   insert(index, ...values) {
@@ -1944,14 +1905,7 @@ class List {
     if (length === 0) return;
     const size = this.#size;
     const at = clampIndex(index, size);
-    const head = new ListNode(values[0]);
-    let tail = head;
-    for (let i = 1; i < length; i++) {
-      const node = new ListNode(values[i]);
-      node.prev = tail;
-      tail.next = node;
-      tail = node;
-    }
+    const { head, tail } = ListNode.fromArray(values);
     const before = at === size ? null : this.#nodeAt(at);
     this.#attach(head, tail, length, before);
   }
@@ -2080,28 +2034,15 @@ class List {
         group = new List();
         groups.set(key, group);
       }
-      const item = new ListNode(node.value);
-      const tail = group.#tail;
-      if (tail === null) {
-        group.#head = item;
-      } else {
-        tail.next = item;
-        item.prev = tail;
-      }
-      group.#tail = item;
-      group.#size++;
+      group.#push(node.value);
       node = node.next;
     }
     return groups;
   }
 
   includes(value) {
-    let node = this.#head;
-    while (node !== null) {
-      if (node.value === value) return true;
-      node = node.next;
-    }
-    return false;
+    if (Number.isNaN(value)) return this.some(Number.isNaN);
+    return this.indexOf(value) !== -1;
   }
 
   indexOf(value) {
@@ -2213,76 +2154,49 @@ class List {
   }
 
   map(fn) {
-    let node = this.#head;
-    if (node === null) return new List();
+    const result = new List();
     const size = this.#size;
-    const first = fn(node.value, 0);
-    const head = new ListNode(first);
-    let tail = head;
-    node = node.next;
-    for (let index = 1; index < size; index++) {
-      const mapped = fn(node.value, index);
-      const item = new ListNode(mapped);
-      item.prev = tail;
-      tail.next = item;
-      tail = item;
+    let node = this.#head;
+    for (let index = 0; index < size; index++) {
+      result.#push(fn(node.value, index));
       node = node.next;
     }
-    return List.#create(head, tail, size);
+    return result;
   }
 
   flatMap(fn) {
-    let head = null;
-    let tail = null;
-    let size = 0;
+    const result = new List();
     let node = this.#head;
     while (node !== null) {
-      const values = fn(node.value);
-      for (const value of values) {
-        const item = new ListNode(value);
-        if (tail === null) {
-          head = item;
-        } else {
-          tail.next = item;
-          item.prev = tail;
-        }
-        tail = item;
-        size++;
-      }
+      for (const value of fn(node.value)) result.#push(value);
       node = node.next;
     }
-    return List.#create(head, tail, size);
+    return result;
   }
 
   filter(fn) {
-    let head = null;
-    let tail = null;
-    let size = 0;
+    const result = new List();
     let node = this.#head;
     let index = 0;
     while (node !== null) {
       const value = node.value;
-      if (fn(value, index)) {
-        const item = new ListNode(value);
-        if (tail === null) {
-          head = item;
-        } else {
-          tail.next = item;
-          item.prev = tail;
-        }
-        tail = item;
-        size++;
-      }
+      if (fn(value, index)) result.#push(value);
       node = node.next;
       index++;
     }
-    return List.#create(head, tail, size);
+    return result;
   }
 
-  reduce(fn, initial) {
-    let acc = initial;
+  reduce(fn, ...rest) {
     let node = this.#head;
     let index = 0;
+    let acc = rest[0];
+    if (rest.length === 0) {
+      if (node === null) throw new TypeError('List is empty');
+      acc = node.value;
+      node = node.next;
+      index = 1;
+    }
     while (node !== null) {
       acc = fn(acc, node.value, index);
       node = node.next;
@@ -2292,14 +2206,7 @@ class List {
   }
 
   some(fn) {
-    let node = this.#head;
-    let index = 0;
-    while (node !== null) {
-      if (fn(node.value, index)) return true;
-      node = node.next;
-      index++;
-    }
-    return false;
+    return this.findIndex(fn) !== -1;
   }
 
   every(fn) {
@@ -2525,12 +2432,8 @@ class ConsList {
   }
 
   includes(value) {
-    let current = this;
-    for (let i = 0; i < this.#size; i++) {
-      if (current.#value === value) return true;
-      current = current.#next;
-    }
-    return false;
+    if (Number.isNaN(value)) return this.some(Number.isNaN);
+    return !this.member(value).isEmpty();
   }
 
   member(value) {
@@ -2811,16 +2714,15 @@ class UnrolledNode {
 }
 
 class NodePool {
+  instances = [];
+
   constructor(count, factory) {
-    const instances = new Array(count);
-    for (let i = 0; i < count; i++) instances[i] = factory();
     this.count = count;
-    this.instances = instances;
     this.factory = factory;
   }
 
   acquire() {
-    return this.instances.shift() ?? this.factory();
+    return this.instances.pop() ?? this.factory();
   }
 
   release(instance) {
@@ -2837,6 +2739,16 @@ class UnrolledList {
 
   constructor(options = {}) {
     const { nodeSize = 1024, poolSize = 2 } = options;
+    if (!Number.isInteger(nodeSize) || nodeSize <= 0 || nodeSize > 0xffffffff) {
+      throw new RangeError(
+        'UnrolledList nodeSize must be a positive array length',
+      );
+    }
+    if (!Number.isSafeInteger(poolSize) || poolSize < 0) {
+      throw new RangeError(
+        'UnrolledList poolSize must be a nonnegative integer',
+      );
+    }
     const pool = new NodePool(poolSize, () => new UnrolledNode(nodeSize));
     this.#pool = pool;
     const node = pool.acquire();
@@ -2895,6 +2807,47 @@ class UnrolledList {
 
   isEmpty() {
     return this.#size === 0;
+  }
+
+  includes(value) {
+    const findNaN = Number.isNaN(value);
+    for (let node = this.#tail; node !== null; node = node.next) {
+      const { buffer, readIndex, writeIndex } = node;
+      for (let i = readIndex; i < writeIndex; i++) {
+        const item = buffer[i];
+        if (item === value || (findNaN && Number.isNaN(item))) return true;
+      }
+    }
+    return false;
+  }
+
+  toArray() {
+    const result = new Array(this.#size);
+    let index = 0;
+    for (let node = this.#tail; node !== null; node = node.next) {
+      const { buffer, readIndex, writeIndex } = node;
+      for (let i = readIndex; i < writeIndex; i++) result[index++] = buffer[i];
+    }
+    return result;
+  }
+
+  [Symbol.iterator]() {
+    let node = this.#tail;
+    let index = node.readIndex;
+    return {
+      next() {
+        if (node === null) return { done: true, value: undefined };
+        if (index >= node.writeIndex) {
+          node = node.next;
+          if (node === null) return { done: true, value: undefined };
+          index = node.readIndex;
+        }
+        return { done: false, value: node.buffer[index++] };
+      },
+      [Symbol.iterator]() {
+        return this;
+      },
+    };
   }
 
   clear() {
