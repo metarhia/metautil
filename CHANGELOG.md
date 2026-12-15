@@ -26,6 +26,7 @@
   failure reason. `abort()` defaults to an `AbortError`.
 - `Emitter.emit` rejects with the original unhandled error. An async iterator
   reports an error that arrived between reads after delivering buffered events.
+  `toPromise` and `toAsyncIterable` now accept an optional `AbortSignal`.
 - Node supports named imports of the public CommonJS API. Browser exports
   exclude internal helpers, including `UnrolledNode` and `NodePool`.
 - `UnrolledList` adds iteration, `toArray` and `includes`. It checks node and

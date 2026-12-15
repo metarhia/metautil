@@ -1177,8 +1177,8 @@ names and payloads, including values from `toPromise` and `toAsyncIterable`.
   - `off(eventName: EventName, listener?: Listener): void` — without
     `listener` removes all listeners of `eventName`
 - Adapters:
-  - `toPromise(eventName: EventName): Promise<unknown>`
-  - `toAsyncIterable(eventName: EventName): AsyncIterable<unknown>`
+  - `toPromise(eventName: EventName, signal?: AbortSignal): Promise<unknown>`
+  - `toAsyncIterable(eventName: EventName, signal?: AbortSignal): AsyncIterable<unknown>`
 - Utilities:
   - `clear(eventName?: EventName): void` — without `eventName` removes all
   - `listeners(eventName: EventName): Listener[]`
@@ -1213,6 +1213,11 @@ for await (const eventData of iterable) {
   break;
 }
 ```
+
+Both adapters detach their listeners on cancellation. `toPromise` rejects
+with `signal.reason` if cancelled before the event. Cancelling an iterator
+discards buffered events and rejects all pending reads with that reason,
+or the next read if none are pending. Later reads report completion.
 
 Events emitted before the iterator is created are not replayed. Events emitted
 while `next()` is pending, or before it is called, are queued in order for

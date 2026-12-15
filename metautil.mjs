@@ -930,13 +930,20 @@ class EventIterator {
   #eventName;
   #listener;
   #onerror = null;
+  #signal = null;
+  #onabort = null;
   #failure = null;
 
-  constructor(emitter, eventName) {
+  constructor(emitter, eventName, signal) {
+    if (signal?.aborted) {
+      this.#emitter = null;
+      this.#failure = { error: signal.reason };
+      return;
+    }
     this.#emitter = emitter;
     this.#eventName = eventName;
     this.#listener = (value) => {
-      if (this.#emitter === null) return;
+      if (this.#emitter === null || this.#signal?.aborted) return;
       const reader = this.#readers?.shift();
       if (reader) {
         reader.resolve({ done: false, value });
@@ -946,13 +953,22 @@ class EventIterator {
       this.#values.push(value);
     };
     emitter.on(eventName, this.#listener);
-    if (eventName === 'error') return;
-    this.#onerror = (error) => this.#close({ error });
-    try {
-      emitter.on('error', this.#onerror);
-    } catch (error) {
-      emitter.off(eventName, this.#listener);
-      throw error;
+    if (eventName !== 'error') {
+      this.#onerror = (error) => this.#close({ error });
+      try {
+        emitter.on('error', this.#onerror);
+      } catch (error) {
+        emitter.off(eventName, this.#listener);
+        throw error;
+      }
+    }
+    if (signal) {
+      this.#signal = signal;
+      this.#onabort = () => {
+        this.#values = null;
+        this.#close({ error: signal.reason });
+      };
+      signal.addEventListener('abort', this.#onabort, { once: true });
     }
   }
 
@@ -979,6 +995,11 @@ class EventIterator {
     this.#emitter.off(this.#eventName, this.#listener);
     if (this.#onerror !== null) this.#emitter.off('error', this.#onerror);
     this.#emitter = null;
+    if (this.#signal !== null) {
+      this.#signal.removeEventListener('abort', this.#onabort);
+      this.#signal = null;
+      this.#onabort = null;
+    }
     const readers = this.#readers;
     this.#readers = null;
     if (!readers?.size) {
@@ -1015,14 +1036,16 @@ class EventIterator {
 class EventIterable {
   #emitter = null;
   #eventName = '';
+  #signal;
 
-  constructor(emitter, eventName) {
+  constructor(emitter, eventName, signal) {
     this.#emitter = emitter;
     this.#eventName = eventName;
+    this.#signal = signal;
   }
 
   [Symbol.asyncIterator]() {
-    return new EventIterator(this.#emitter, this.#eventName);
+    return new EventIterator(this.#emitter, this.#eventName, this.#signal);
   }
 }
 
@@ -1121,14 +1144,28 @@ class Emitter {
     event.once.delete(listener);
   }
 
-  toPromise(eventName) {
-    return new Promise((resolve) => {
-      this.once(eventName, resolve);
+  toPromise(eventName, signal) {
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    return new Promise((resolve, reject) => {
+      if (!signal) return void this.once(eventName, resolve);
+      let onEvent = null;
+      const onAbort = () => {
+        this.off(eventName, onEvent);
+        reject(signal.reason);
+      };
+      onEvent = (value) => {
+        // An earlier listener in the same emit snapshot may have aborted.
+        if (signal.aborted) return;
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      };
+      this.once(eventName, onEvent);
+      signal.addEventListener('abort', onAbort, { once: true });
     });
   }
 
-  toAsyncIterable(eventName) {
-    return new EventIterable(this, eventName);
+  toAsyncIterable(eventName, signal) {
+    return new EventIterable(this, eventName, signal);
   }
 
   clear(eventName) {

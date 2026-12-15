@@ -42,6 +42,8 @@ ee.on('name', (value) => value.toLowerCase());
 ee.emit('ready');
 const event: Promise<string> = ee.toPromise('name');
 const names: AsyncIterable<string> = ee.toAsyncIterable('name');
+const ready: Promise<void> = ee.toPromise('ready', ac.signal);
+const stream: AsyncIterable<string> = ee.toAsyncIterable('name', ac.signal);
 const control = throttle((value: string) => ee.emit('name', value), 10);
 control.fn('ok');
 
