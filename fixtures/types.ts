@@ -1,6 +1,22 @@
-import { collect, Emitter, List, throttle, timeoutify, UnrolledList } from '..';
+import {
+  collect,
+  Emitter,
+  List,
+  Pool,
+  Semaphore,
+  throttle,
+  timeoutify,
+  UnrolledList,
+} from '..';
 
-const result: Promise<string> = timeoutify(Promise.resolve('ok'), 100);
+const pool = new Pool<{ name: string }>();
+pool.add({ name: 'primary' });
+const name: Promise<string> = pool.run(async (resource) => resource.name);
+const semaphore = new Semaphore({ concurrency: 1 });
+const result: Promise<string> = semaphore.run(() => timeoutify(name, 100));
+const ac = new AbortController();
+pool.capture(ac.signal);
+semaphore.enter(ac.signal);
 
 const dc = collect<{ count: number; name: string }>(['count', 'name'], {
   async validate(data) {
@@ -33,6 +49,8 @@ ee.emit('name');
 control.fn(42);
 // @ts-expect-error the collector expects a name
 dc.set('name', false);
+// @ts-expect-error pool resources must have a name
+pool.add(1);
 
 const withDefaults = collect(['a', 'b'], { defaults: { a: 1 } });
 withDefaults.set('b', 2);

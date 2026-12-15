@@ -1181,22 +1181,68 @@ const parseRange = (range) => {
   return Number.isNaN(end) ? { start } : { start, end };
 };
 
-// pool.js
+// wait-queue.js
 
-const finishPoolWait = (waiting, settle, value) => {
-  if (waiting.done) return;
-  waiting.done = true;
-  if (waiting.timer !== null) {
-    clearTimeout(waiting.timer);
-    waiting.timer = null;
+// Keep a direct link to each waiter so cancellation never scans the queue.
+class WaitQueue {
+  #head = null;
+  #tail = null;
+  size = 0;
+
+  wait(timeout, message, signal) {
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        resolve,
+        signal,
+        abort: null,
+        timer: null,
+        prev: this.#tail,
+        next: null,
+      };
+      if (signal) {
+        waiter.abort = () => {
+          this.#remove(waiter);
+          reject(signal.reason);
+        };
+        signal.addEventListener('abort', waiter.abort, { once: true });
+      }
+      if (timeout > 0) {
+        waiter.timer = setTimeout(() => {
+          this.#remove(waiter);
+          reject(new Error(message));
+        }, timeout);
+      }
+      if (this.#tail === null) this.#head = waiter;
+      else this.#tail.next = waiter;
+      this.#tail = waiter;
+      this.size++;
+    });
   }
-  settle(value);
-};
+
+  #remove(waiter) {
+    const { prev, next, timer, signal, abort } = waiter;
+    if (prev === null) this.#head = next;
+    else prev.next = next;
+    if (next === null) this.#tail = prev;
+    else next.prev = prev;
+    this.size--;
+    if (timer !== null) clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', abort);
+  }
+
+  shift() {
+    const waiter = this.#head;
+    if (waiter === null) return null;
+    this.#remove(waiter);
+    return waiter.resolve;
+  }
+}
+
+// pool.js
 
 class Lease {
   #resource = null;
   #release = null;
-  #released = false;
 
   constructor(resource, release) {
     this.#resource = resource;
@@ -1208,48 +1254,60 @@ class Lease {
   }
 
   release() {
-    if (this.#released) {
+    if (this.#release === null) {
       throw new Error('Pool: release already released');
     }
-    this.#released = true;
-    this.#release();
+    const release = this.#release;
+    this.#release = null;
+    release();
   }
 }
 
 class Pool {
   #items = [];
-  #free = [];
-  #queue = [];
+  #resources = new Map();
+  #queue = new WaitQueue();
   #leases = new WeakSet();
-  #timeout = 0;
+  #timeout;
   #current = 0;
   #available = 0;
 
-  constructor(options = {}) {
-    if (typeof options.timeout === 'number') {
-      this.#timeout = options.timeout;
+  constructor({ timeout = 0 } = {}) {
+    if (!Number.isFinite(timeout) || timeout < 0) {
+      throw new TypeError('Pool timeout must be a finite number >= 0');
     }
+    this.#timeout = timeout;
+  }
+
+  get pending() {
+    return this.#queue.size;
   }
 
   next() {
-    const index = this.#nextFreeIndex();
-    return index === -1 ? null : this.#items[index];
+    if (this.#available === 0) return null;
+    return this.#nextFree().resource;
   }
 
-  capture() {
+  capture(signal) {
+    if (signal?.aborted) return Promise.reject(signal.reason);
     if (this.#items.length === 0) return null;
     if (this.#available === 0) {
-      return new Promise((resolve, reject) => {
-        const waiting = { resolve, reject, timer: null, done: false };
-        if (this.#timeout > 0) {
-          waiting.timer = setTimeout(() => {
-            this.#expireWait(waiting);
-          }, this.#timeout);
-        }
-        this.#queue.push(waiting);
-      });
+      return this.#queue.wait(this.#timeout, 'Pool next item timeout', signal);
     }
-    return this.#takeLease();
+    const item = this.#nextFree();
+    item.free = false;
+    this.#available--;
+    return this.#createLease(item);
+  }
+
+  async run(fn, signal) {
+    const lease = await this.capture(signal);
+    if (lease === null) throw new Error('Pool is empty');
+    try {
+      return await fn(lease.resource);
+    } finally {
+      lease.release();
+    }
   }
 
   release(lease) {
@@ -1260,70 +1318,42 @@ class Pool {
   }
 
   isFree(resource) {
-    const index = this.#items.indexOf(resource);
-    return index === -1 ? false : this.#free[index];
+    return this.#resources.get(resource)?.free === true;
   }
 
   add(resource) {
-    if (this.#items.indexOf(resource) !== -1) {
-      throw new Error('Pool: add duplicates');
-    }
-    const index = this.#items.length;
-    this.#items.push(resource);
-    const waiting = this.#queue.shift();
-    if (waiting !== undefined && !waiting.done) {
-      this.#free.push(false);
-      const lease = this.#createLease(resource, index);
-      finishPoolWait(waiting, waiting.resolve, lease);
-      return;
-    }
-    this.#free.push(true);
-    this.#available++;
+    if (this.#resources.has(resource)) throw new Error('Pool: add duplicates');
+    const item = {
+      resource,
+      free: false,
+      release: () => this.#releaseResource(item),
+    };
+    this.#items.push(item);
+    this.#resources.set(resource, item);
+    this.#releaseResource(item);
   }
 
-  #nextFreeIndex() {
-    if (this.#available === 0) return -1;
+  #nextFree() {
+    // Called only while at least one item is free.
     const size = this.#items.length;
-    for (let attempts = 0; attempts < size; attempts++) {
-      const index = this.#current;
-      this.#current = index + 1 === size ? 0 : index + 1;
-      if (this.#free[index]) return index;
-    }
-    return -1;
+    let item;
+    do {
+      item = this.#items[this.#current++];
+      if (this.#current === size) this.#current = 0;
+    } while (!item.free);
+    return item;
   }
 
-  #takeLease() {
-    const index = this.#nextFreeIndex();
-    if (index === -1) return null;
-    this.#free[index] = false;
-    this.#available--;
-    return this.#createLease(this.#items[index], index);
-  }
-
-  #createLease(resource, index) {
-    const lease = new Lease(resource, () => {
-      this.#releaseResource(resource, index);
-    });
+  #createLease(item) {
+    const lease = new Lease(item.resource, item.release);
     this.#leases.add(lease);
     return lease;
   }
 
-  #expireWait(waiting) {
-    if (waiting.done) return;
-    const position = this.#queue.indexOf(waiting);
-    if (position !== -1) this.#queue.splice(position, 1);
-    const error = new Error('Pool next item timeout');
-    finishPoolWait(waiting, waiting.reject, error);
-  }
-
-  #releaseResource(resource, index) {
-    const waiting = this.#queue.shift();
-    if (waiting !== undefined && !waiting.done) {
-      const lease = this.#createLease(resource, index);
-      finishPoolWait(waiting, waiting.resolve, lease);
-      return;
-    }
-    this.#free[index] = true;
+  #releaseResource(item) {
+    const resolve = this.#queue.shift();
+    if (resolve !== null) return void resolve(this.#createLease(item));
+    item.free = true;
     this.#available++;
   }
 }
@@ -1409,80 +1439,83 @@ class Result {
 
 // semaphore.js
 
-const isPositiveInt = (value) => Number.isSafeInteger(value) && value > 0;
-
-const isNonNegativeInt = (value) => Number.isSafeInteger(value) && value >= 0;
-
-const isNonNegativeTime = (value) =>
-  typeof value === 'number' && Number.isFinite(value) && value >= 0;
-
 class Semaphore {
+  #queue = new WaitQueue();
+  #counter;
+  #concurrency;
+  #size;
+  #timeout;
+
   constructor({ concurrency, size = 0, timeout = 0 }) {
-    if (!isPositiveInt(concurrency)) {
+    if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
       throw new TypeError(
         'Semaphore concurrency must be a positive safe integer',
       );
     }
-    if (!isNonNegativeInt(size)) {
+    if (!Number.isSafeInteger(size) || size < 0) {
       throw new TypeError('Semaphore size must be a nonnegative safe integer');
     }
-    if (!isNonNegativeTime(timeout)) {
+    if (!Number.isFinite(timeout) || timeout < 0) {
       throw new TypeError('Semaphore timeout must be a finite number >= 0');
     }
-    this.concurrency = concurrency;
-    this.counter = concurrency;
-    this.timeout = timeout;
-    this.size = size;
-    this.queue = [];
+    this.#concurrency = concurrency;
+    this.#counter = concurrency;
+    this.#timeout = timeout;
+    this.#size = size;
+  }
+
+  get concurrency() {
+    return this.#concurrency;
+  }
+
+  get size() {
+    return this.#size;
+  }
+
+  get timeout() {
+    return this.#timeout;
+  }
+
+  get counter() {
+    return this.#counter;
+  }
+
+  get pending() {
+    return this.#queue.size;
   }
 
   get empty() {
-    return this.queue.length === 0 && this.counter === this.concurrency;
+    return this.#counter === this.#concurrency;
   }
 
-  enter() {
-    return new Promise((resolve, reject) => {
-      if (this.counter > 0) {
-        this.counter--;
-        resolve();
-        return;
-      }
-      if (this.queue.length >= this.size) {
-        reject(new Error('Semaphore queue is full'));
-        return;
-      }
-      const waiting = { resolve, reject, timer: null, settled: false };
-      if (this.timeout > 0) {
-        waiting.timer = setTimeout(() => {
-          if (waiting.settled) return;
-          const position = this.queue.indexOf(waiting);
-          if (position === -1) return;
-          this.queue.splice(position, 1);
-          waiting.settled = true;
-          waiting.timer = null;
-          waiting.reject(new Error('Semaphore timeout'));
-        }, this.timeout);
-      }
-      this.queue.push(waiting);
-    });
+  enter(signal) {
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    if (this.#counter > 0) {
+      this.#counter--;
+      return Promise.resolve();
+    }
+    if (this.pending >= this.#size) {
+      return Promise.reject(new Error('Semaphore queue is full'));
+    }
+    return this.#queue.wait(this.#timeout, 'Semaphore timeout', signal);
   }
 
   leave() {
-    if (this.queue.length > 0) {
-      const waiting = this.queue.shift();
-      if (waiting.timer !== null) {
-        clearTimeout(waiting.timer);
-        waiting.timer = null;
-      }
-      if (waiting.settled) return;
-      waiting.settled = true;
-      waiting.resolve();
-      return;
-    }
-    if (this.counter >= this.concurrency) {
+    const resolve = this.#queue.shift();
+    if (resolve !== null) return void resolve();
+    if (this.#counter === this.#concurrency) {
       throw new Error('Semaphore over-release');
     }
-    this.counter++;
+    this.#counter++;
+  }
+
+  async run(fn, signal) {
+    await this.enter(signal);
+    try {
+      return await fn();
+    } finally {
+      this.leave();
+    }
   }
 }
 

@@ -6,6 +6,12 @@
 
 - `delay` and `timeout` reject with `signal.reason` on cancellation.
   `debounce` and `throttle` preserve calls scheduled by their own callbacks.
+- `Pool.run(fn, signal?)` and `Semaphore.run(fn, signal?)` release resources
+  after synchronous or asynchronous work. The signal also works with manual
+  `capture` and `enter`. Both queues support constant-time cancellation.
+- Replace `semaphore.queue.length` with `semaphore.pending`. The queue is
+  private and the semaphore's configuration and counters are read-only.
+  `Pool.pending` reports the same metric for resource requests.
 - `Collector` takes a snapshot of string keys, validates empty results, awaits
   async validators and rejects on every thrown value. Its signal carries the
   failure reason. `abort()` defaults to an `AbortError`.
@@ -16,6 +22,8 @@
 - `UnrolledList` adds iteration, `toArray` and `includes`. It checks node and
   pool sizes and allocates nodes on demand.
 - `projection` and `serializeArguments` preserve own `__proto__` fields.
+- TypeScript declarations track pool resources, event payloads, collector
+  fields, callback arguments and asynchronous results.
 
 ### Other changes
 

@@ -36,6 +36,10 @@ and `Struct.branch` reads at depths 1/8/32/128.
 `Struct.branch` keeps the parent chain, so deeper reads walk more prototypes
 and retain the parents until the chain is dropped.
 
+`semaphore.queue-64` and `semaphore.queue-16384` report the cost per
+handoff. Each sample transfers one slot through 65,536 queued requests
+in batches of 64 or 16,384. Both include the cost of enqueueing.
+
 Do not mix `npm run bench` with `npm test`. A correctness fix is not rejected
 only because it does extra necessary work. Change runtime code for speed only
 when the same machine, Node binary, and workload show a clear gain.
