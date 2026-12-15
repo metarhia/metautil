@@ -32,18 +32,8 @@ const isError = (err) => err?.constructor?.name?.includes('Error') === true;
 
 const replace = (str, substr, newstr) => {
   if (substr === '') return str;
-  let index = str.indexOf(substr);
-  if (index === -1) return str;
-  const step = substr.length;
-  let result = '';
-  let from = 0;
-  while (index !== -1) {
-    result += str.substring(from, index);
-    result += newstr;
-    from = index + step;
-    index = str.indexOf(substr, from);
-  }
-  return result + str.substring(from);
+  // Function form inserts newstr literally, without `$&`/`$1` expansion
+  return str.replaceAll(substr, () => newstr);
 };
 
 const between = (s, prefix, suffix) => {
@@ -102,6 +92,31 @@ const trimLines = (s) => {
   return chunks.filter((d) => d !== '').join('\n');
 };
 
+// keys.js
+
+const isSpecialKey = (key) =>
+  key === '__proto__' || key === 'constructor' || key === 'prototype';
+
+const writeObjectKey = (target, key, value) => {
+  if (!isSpecialKey(key)) {
+    target[key] = value;
+    return;
+  }
+  Object.defineProperty(target, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+};
+
+const readOwn = (target, key) => {
+  if (isSpecialKey(key)) {
+    return Object.getOwnPropertyDescriptor(target, key)?.value;
+  }
+  return Object.hasOwn(target, key) ? target[key] : undefined;
+};
+
 // array.js
 
 const sample = (array, random = Math.random) => {
@@ -124,7 +139,7 @@ const projection = (source, fields) => {
   const result = {};
   for (const key of fields) {
     if (Object.hasOwn(source, key)) {
-      result[key] = source[key];
+      writeObjectKey(result, key, source[key]);
     }
   }
   return result;
@@ -444,33 +459,6 @@ const jsonParse = (data = null) => {
 const isHashObject = (o) =>
   typeof o === 'object' && o !== null && !Array.isArray(o);
 
-const OBJECT_SPECIAL_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
-const writeObjectKey = (target, key, value) => {
-  if (!OBJECT_SPECIAL_KEYS.has(key)) {
-    target[key] = value;
-    return;
-  }
-  Object.defineProperty(target, key, {
-    value,
-    writable: true,
-    enumerable: true,
-    configurable: true,
-  });
-};
-
-const readOwn = (target, key) => {
-  let value = undefined;
-  if (!Object.hasOwn(target, key)) return value;
-  if (OBJECT_SPECIAL_KEYS.has(key)) {
-    const descriptor = Object.getOwnPropertyDescriptor(target, key);
-    value = descriptor.value;
-  } else {
-    value = target[key];
-  }
-  return value;
-};
-
 const flatObject = (source, fields = []) => {
   const target = {};
   const keys = Object.keys(source);
@@ -548,7 +536,7 @@ const serializeArguments = (fields, args) => {
   if (fields === undefined || fields === null) return '';
   const data = {};
   for (const par of fields) {
-    data[par] = args[par];
+    writeObjectKey(data, par, args[par]);
   }
   return JSON.stringify(data);
 };
@@ -1027,11 +1015,8 @@ const parseCookies = (cookie) => {
   const values = [];
   const items = cookie.split(';');
   for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    const eq = item.indexOf('=');
-    const key = (eq === -1 ? item : item.slice(0, eq)).trim();
-    const val = (eq === -1 ? '' : item.slice(eq + 1)).trim();
-    values.push([key, val]);
+    const pair = split(items[i], '=');
+    values.push([pair[0].trim(), pair[1].trim()]);
   }
   return Object.fromEntries(values);
 };
@@ -1218,7 +1203,6 @@ class Result {
   static fail(error) {
     const result = new Result();
     result.#failed = true;
-    result.#value = null;
     result.#error = arguments.length === 0 ? null : error;
     return result;
   }
@@ -1366,16 +1350,10 @@ const bytesToSize = (bytes) => {
   return `${String(short)}${unit}`;
 };
 
-const UNIT_SIZES = {
-  yb: 24, // yottabyte
-  zb: 21, // zettabyte
-  eb: 18, // exabyte
-  pb: 15, // petabyte
-  tb: 12, // terabyte
-  gb: 9, // gigabyte
-  mb: 6, // megabyte
-  kb: 3, // kilobyte
-};
+// Decimal exponent per unit: kb → 3, mb → 6, ... yb → 24
+const UNIT_SIZES = Object.fromEntries(
+  SIZE_UNITS.map((unit, i) => [unit.toLowerCase(), 3 * (i + 1)]),
+);
 
 const sizeToBytes = (size) => {
   const unit = size.slice(-2).toLowerCase();
@@ -3195,8 +3173,6 @@ export {
   uncons,
   Trie,
   UnrolledList,
-  UnrolledNode,
-  NodePool,
   Struct,
   cryptoRandom,
   random,

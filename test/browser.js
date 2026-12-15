@@ -52,49 +52,34 @@ metatests.case(
   },
 );
 
-const BROWSER_SAFE = [
-  'Queue',
-  'Stack',
-  'Deque',
-  'CircularBuffer',
-  'Collector',
-  'Emitter',
-  'Result',
-  'Struct',
-  'ConsList',
-  'List',
-  'Pool',
-  'Semaphore',
-  'Trie',
-  'UnrolledList',
-  'collect',
-  'timeoutify',
-  'parseCookies',
-  'flatObject',
-  'unflatObject',
-];
-
-const NODE_ONLY = [
-  'hashPassword',
-  'validatePassword',
-  'receiveBody',
-  'fileExists',
+const NODE_ONLY = new Set([
+  'crcToken',
+  'deserializeHash',
+  'directoryExists',
   'ensureDirectory',
-];
+  'exists',
+  'fileExists',
+  'generateToken',
+  'getX509names',
+  'hashPassword',
+  'httpApiCall',
+  'intToIp',
+  'ipToInt',
+  'md5',
+  'parsePath',
+  'receiveBody',
+  'serializeHash',
+  'validatePassword',
+  'validateToken',
+]);
 
-test('Browser: bundle exports browser-safe CommonJS symbols', async () => {
+test('Browser: exports exactly the shared public API', async () => {
   const browser = await import('../metautil.mjs');
   const node = require('..');
-  for (let i = 0; i < BROWSER_SAFE.length; i++) {
-    const name = BROWSER_SAFE[i];
-    assert.strictEqual(typeof browser[name], typeof node[name]);
-  }
-});
-
-test('Browser: Node-only names not exported', async () => {
-  const browser = await import('../metautil.mjs');
-  for (let i = 0; i < NODE_ONLY.length; i++) {
-    assert.strictEqual(browser[NODE_ONLY[i]], undefined);
+  const shared = Object.keys(node).filter((name) => !NODE_ONLY.has(name));
+  assert.deepStrictEqual(Object.keys(browser).sort(), shared.sort());
+  for (const name of shared) {
+    assert.strictEqual(typeof browser[name], typeof node[name], name);
   }
 });
 
@@ -129,13 +114,4 @@ test('Browser: core behavior agrees with CJS', async () => {
   assert.strictEqual((await iterator.next()).value, 1);
   assert.strictEqual((await iterator.next()).value, 2);
   assert.strictEqual((await iterator.next()).value, 3);
-});
-
-test('Browser: current incidental internal exports tracked', async () => {
-  const browser = await import('../metautil.mjs');
-  const node = require('..');
-  assert.strictEqual(typeof browser.UnrolledNode, 'function');
-  assert.strictEqual(typeof browser.NodePool, 'function');
-  assert.strictEqual(node.UnrolledNode, undefined);
-  assert.strictEqual(node.NodePool, undefined);
 });

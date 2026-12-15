@@ -37,7 +37,7 @@
     "url": "https://www.patreon.com/tshemsedinov"
   },
   "scripts": {
-    "build": "metarhia-build lib",
+    "build": "node scripts/build.js",
     "bench": "node bench/run.js",
     "test": "npm run lint && npm run types && node --test",
     "types": "tsc -p tsconfig.json",

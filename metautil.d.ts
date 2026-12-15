@@ -221,15 +221,15 @@ export class Result<T = unknown, E = unknown> {
 
 // Submodule: array
 
-export function sample(array: Array<unknown>, random?: Function): unknown;
-export function shuffle(
-  array: Array<unknown>,
-  random?: Function,
-): Array<unknown>;
-export function projection(
-  source: object,
-  fields: Array<string>,
-): Record<string, unknown>;
+export function sample<T>(
+  array: readonly T[],
+  random?: () => number,
+): T | undefined;
+export function shuffle<T>(array: T[], random?: () => number): T[];
+export function projection<T extends object, K extends string>(
+  source: T,
+  fields: readonly K[],
+): Pick<T, K & keyof T>;
 
 // Submodule: semaphore
 

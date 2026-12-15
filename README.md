@@ -10,7 +10,9 @@
 ## Usage
 
 - Install: `npm install metautil`
-- Require: `const metautil = require('metautil')`
+- CommonJS `const metautil = require('metautil')`
+- Node.js ESM `import { collect, List, Pool } from 'metautil'`
+- Browser ESM `import { collect, List, Pool } from './metautil.mjs'`
 
 ## Behavior notes
 

@@ -2,6 +2,14 @@
 
 ## [Unreleased][unreleased]
 
+### 6.x API changes
+
+- Node supports named imports of the public CommonJS API. Browser exports
+  exclude internal helpers, including `UnrolledNode` and `NodePool`.
+- `projection` and `serializeArguments` preserve own `__proto__` fields.
+
+### Other changes
+
 Invalid input now fails closed. These calls used to succeed or throw for a
 different reason:
 

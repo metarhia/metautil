@@ -5,7 +5,7 @@ const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { build } = require('metarhia-build');
+const { browserBundle } = require('../scripts/build.js');
 
 const metautil = require('..');
 
@@ -116,6 +116,11 @@ test('API: CommonJS root exposes all current documented names', () => {
   assert.deepEqual(Object.keys(metautil).sort(), EXPORTS);
 });
 
+test('API: Node named imports and require share the same values', async () => {
+  const api = await import('../metautil.js');
+  for (const name of EXPORTS) assert.equal(api[name], metautil[name], name);
+});
+
 test('API: Node-only exports remain Node-only', () => {
   const order = require('../build.json').order;
   for (let i = 0; i < order.length; i++) {
@@ -140,8 +145,5 @@ test('API: expected package entry metadata', () => {
 
 test('Build: generated artifact unchanged', () => {
   const file = path.join(__dirname, '../metautil.mjs');
-  const before = fs.readFileSync(file);
-  build(path.join(__dirname, '..'));
-  const after = fs.readFileSync(file);
-  assert.equal(before.equals(after), true);
+  assert.equal(fs.readFileSync(file, 'utf8'), browserBundle());
 });
