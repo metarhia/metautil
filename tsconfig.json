@@ -1,10 +1,10 @@
 {
   "compilerOptions": {
     "target": "ESNext",
-    "moduleResolution": "node",
+    "module": "NodeNext",
+    "types": ["node"],
     "strict": true,
     "noEmit": true,
-    "baseUrl": ".",
     "preserveWatchOutput": true
   },
   "include": ["*.d.ts", "fixtures/types.ts"]
