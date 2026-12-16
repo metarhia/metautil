@@ -105,6 +105,7 @@ different reason:
 - Fixed `httpApiCall` to report the HTTP status of responses without a body
 - Fixed `parseEvery` for `June`, `July`, `August` and intervals like `100s`,
   which were parsed as a year or a day
+- Fixed `parseCookies` to ignore empty items, e.g. after a trailing `;`
 - Removed unreachable checks in `Pool` release
 - Made `httpApiCall` tests local; live API tests opt-in: `METAUTIL_LIVE_TESTS`
 - Removed tests that asserted nothing or duplicated other tests

@@ -1224,6 +1224,7 @@ const parseCookies = (cookie) => {
   const values = [];
   const items = cookie.split(';');
   for (let i = 0; i < items.length; i++) {
+    if (items[i].trim() === '') continue;
     const pair = split(items[i], '=');
     values.push([pair[0].trim(), pair[1].trim()]);
   }

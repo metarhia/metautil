@@ -56,3 +56,9 @@ test('HTTP: parseCookies retains embedded equals', () => {
     flag: '1',
   });
 });
+
+test('HTTP: parseCookies ignores empty items', () => {
+  assert.deepStrictEqual(metautil.parseCookies(''), {});
+  assert.deepStrictEqual(metautil.parseCookies('a=b; '), { a: 'b' });
+  assert.deepStrictEqual(metautil.parseCookies('a=b;;c=d'), { a: 'b', c: 'd' });
+});
