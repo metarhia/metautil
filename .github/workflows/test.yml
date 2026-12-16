@@ -1,6 +1,16 @@
 name: Testing CI
 on: pull_request
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run types
   build:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -29,4 +39,4 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-node-
       - run: npm ci
-      - run: npm test
+      - run: node --test
