@@ -1353,6 +1353,9 @@ class WaitQueue {
 
 // pool.js
 
+// Marks the pool that issued a lease, cheaper than a WeakSet entry per capture.
+const OWNER = Symbol('owner');
+
 class Lease {
   #resource = null;
   #release = null;
@@ -1380,7 +1383,6 @@ class Pool {
   #items = [];
   #resources = new Map();
   #queue = new WaitQueue();
-  #leases = new WeakSet();
   #timeout;
   #maxPending;
   #current = 0;
@@ -1434,7 +1436,7 @@ class Pool {
   }
 
   release(lease) {
-    if (!this.#leases.has(lease)) {
+    if (lease?.[OWNER] !== this) {
       throw new Error('Pool: release unexpected lease');
     }
     lease.release();
@@ -1482,7 +1484,7 @@ class Pool {
 
   #createLease(item) {
     const lease = new Lease(item.resource, item.release);
-    this.#leases.add(lease);
+    lease[OWNER] = this;
     return lease;
   }
 
