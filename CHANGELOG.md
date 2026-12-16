@@ -107,6 +107,7 @@ different reason:
   which were parsed as a year or a day
 - Fixed `parseCookies` to ignore empty items, e.g. after a trailing `;`
 - Fixed `bytesToSize` for fractions, negative values and sizes over 999 YB
+- Fixed `fileExt` to return an empty string for a bare name without a dot
 - Removed unreachable checks in `Pool` release
 - Made `httpApiCall` tests local; live API tests opt-in: `METAUTIL_LIVE_TESTS`
 - Removed tests that asserted nothing or duplicated other tests

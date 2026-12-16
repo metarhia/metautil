@@ -126,6 +126,7 @@ metatests.case(
       ['/dir/file.TXt', 'txt'],
       ['//file.txt', 'txt'],
       ['file.txt', 'txt'],
+      ['file', ''],
       ['/dir/.ext', 'ext'],
       ['/dir.ext/', ''],
       ['/dir/dir', ''],
