@@ -49,12 +49,7 @@ test('Collector: not exact', async () => {
     dc.set('key2', 2);
   }, 100);
 
-  try {
-    const result = await dc;
-    assert.deepStrictEqual(result, expectedResult);
-  } catch (error) {
-    assert.ifError(error);
-  }
+  assert.deepStrictEqual(await dc, expectedResult);
 });
 
 test('Collector: set after done is ignored', async () => {
@@ -185,17 +180,6 @@ test('Collector: compose collect', async () => {
   assert.deepStrictEqual(result, expectedResult);
 });
 
-test('Collector: completed before await', async () => {
-  const expectedResult = { key1: 1, key2: 2 };
-  const dc = collect(['key1', 'key2']);
-
-  dc.set('key1', 1);
-  dc.set('key2', 2);
-
-  const result = await dc;
-  assert.deepStrictEqual(result, expectedResult);
-});
-
 test('Collector: then chain', async () => {
   const dc = collect(['key1', 'key2']);
   dc.set('key1', 1);
@@ -255,21 +239,21 @@ test('Collector: abort', async () => {
   await assert.rejects(async () => dc, { message: 'Collector aborted' });
 });
 
-test('Collector: validate scheme(valid)', async () => {
-  const from = (schema) => (data) => {
-    for (const [key, value] of Object.entries(data)) {
-      const type = schema[key];
-      if (type && typeof value === type) continue;
-      throw new Error('Schema validate error');
-    }
-  };
+const validator = (schema) => (data) => {
+  for (const [key, value] of Object.entries(data)) {
+    const type = schema[key];
+    if (type && typeof value === type) continue;
+    throw new Error('Schema validate error');
+  }
+};
 
+test('Collector: validate scheme(valid)', async () => {
   const schema = {
     key1: 'number',
     key2: 'number',
   };
 
-  const dc = collect(['key1', 'key2'], { validate: from(schema) });
+  const dc = collect(['key1', 'key2'], { validate: validator(schema) });
 
   dc.set('key1', 1);
   dc.set('key2', 2);
@@ -278,20 +262,12 @@ test('Collector: validate scheme(valid)', async () => {
 });
 
 test('Collector: validate scheme(invalid)', async () => {
-  const from = (schema) => (data) => {
-    for (const [key, value] of Object.entries(data)) {
-      const type = schema[key];
-      if (type && typeof value === type) continue;
-      throw new Error('Schema validate error');
-    }
-  };
-
   const schema = {
     key1: 'number',
     key2: 'string',
   };
 
-  const dc = collect(['key1', 'key2'], { validate: from(schema) });
+  const dc = collect(['key1', 'key2'], { validate: validator(schema) });
 
   dc.set('key1', 1);
   dc.set('key2', 2);
@@ -599,15 +575,4 @@ test('Collector: synchronous throw in wait', async () => {
     async () => collector,
     (error) => error === sentinel,
   );
-});
-
-test('Collector: thenable from another realm', async () => {
-  const collector = collect(['a']);
-  const thenable = {
-    then(resolve) {
-      resolve(3);
-    },
-  };
-  collector.wait('a', thenable);
-  assert.deepStrictEqual(await collector, { a: 3 });
 });

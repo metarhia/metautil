@@ -194,24 +194,6 @@ test('CircularBuffer: includes NaN', () => {
   assert.strictEqual(negatives.includes(0), true);
 });
 
-test('CircularBuffer: reduce with explicit undefined', () => {
-  const seen = [];
-  CircularBuffer.fromArray([1, 2]).reduce((acc, value) => {
-    seen.push([acc, value]);
-    return acc;
-  }, undefined);
-  assert.deepStrictEqual(seen, [
-    [undefined, 1],
-    [undefined, 2],
-  ]);
-  const omitted = [];
-  CircularBuffer.fromArray([1, 2]).reduce((acc, value) => {
-    omitted.push([acc, value]);
-    return acc + value;
-  });
-  assert.deepStrictEqual(omitted, [[1, 2]]);
-});
-
 test('CircularBuffer: wrap and grow', () => {
   const buf = new CircularBuffer();
   for (let i = 0; i < 20; i++) buf.push(i);

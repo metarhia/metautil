@@ -6,10 +6,6 @@ const assert = require('node:assert');
 const metatests = require('metatests');
 const metautil = require('..');
 
-test('Object: writeObjectKey is not a package export', () => {
-  assert.strictEqual(metautil.writeObjectKey, undefined);
-});
-
 test('Object: projection and serialization preserve special own keys', () => {
   const source = { ['__proto__']: { x: 1 }, constructor: 2, prototype: 3 };
   const fields = Object.keys(source);

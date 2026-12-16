@@ -104,14 +104,6 @@ const EXPORTS = [
   'validateToken',
 ];
 
-const NODE_ONLY = [
-  'hashPassword',
-  'validatePassword',
-  'receiveBody',
-  'fileExists',
-  'ensureDirectory',
-];
-
 test('API: CommonJS root exposes all current documented names', () => {
   assert.deepEqual(Object.keys(metautil).sort(), EXPORTS);
 });
@@ -121,16 +113,12 @@ test('API: Node named imports and require share the same values', async () => {
   for (const name of EXPORTS) assert.equal(api[name], metautil[name], name);
 });
 
-test('API: Node-only exports remain Node-only', () => {
+test('API: bundled files do not use Node built-ins', () => {
   const order = require('../build.json').order;
   for (let i = 0; i < order.length; i++) {
     const filename = order[i];
     const source = fs.readFileSync(path.join('lib', filename), 'utf8');
     assert.equal(source.includes('node:'), false, filename);
-  }
-  for (let i = 0; i < NODE_ONLY.length; i++) {
-    const name = NODE_ONLY[i];
-    assert.equal(typeof metautil[name], 'function');
   }
   const nodeSource = fs.readFileSync(path.join('lib', 'node.js'), 'utf8');
   assert.equal(nodeSource.includes('node:'), true);

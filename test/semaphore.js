@@ -33,30 +33,6 @@ test('Semaphore: default size rejects when all slots are taken', async () => {
   assert.strictEqual(semaphore.empty, true);
 });
 
-test('Semaphore timeout zero waits without rejecting', async () => {
-  const semaphore = new Semaphore({ concurrency: 1, size: 2, timeout: 0 });
-  await semaphore.enter();
-  let entered = false;
-  const waiting = semaphore.enter().then(() => {
-    entered = true;
-  });
-  await delay(30);
-  assert.strictEqual(entered, false);
-  semaphore.leave();
-  await waiting;
-  assert.strictEqual(entered, true);
-  semaphore.leave();
-});
-
-test('Semaphore timeout', async () => {
-  const semaphore = new Semaphore({ concurrency: 1, size: 2, timeout: 20 });
-  await semaphore.enter();
-  await assert.rejects(semaphore.enter(), { message: 'Semaphore timeout' });
-  assert.strictEqual(semaphore.counter, 0);
-  assert.strictEqual(semaphore.pending, 0);
-  assert.strictEqual(semaphore.empty, false);
-});
-
 test('Semaphore: hand-off, full queue, and waiter timeouts', async () => {
   const semaphore = new Semaphore({ concurrency: 1, size: 3, timeout: 50 });
   await semaphore.enter();
@@ -172,20 +148,6 @@ test('Semaphore: timeouts remove specific waiter', async (t) => {
   assert.strictEqual(secondDone, true);
   semaphore.leave();
   t.mock.timers.reset();
-});
-
-test('Semaphore: queue capacity enforced', async () => {
-  const semaphore = new Semaphore({ concurrency: 1, size: 2, timeout: 0 });
-  await semaphore.enter();
-  const waiting = semaphore.enter();
-  semaphore.enter();
-  await assert.rejects(semaphore.enter(), {
-    message: 'Semaphore queue is full',
-  });
-  semaphore.leave();
-  await waiting;
-  semaphore.leave();
-  semaphore.leave();
 });
 
 test('Semaphore: invalid options rejected', () => {

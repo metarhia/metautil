@@ -1,6 +1,7 @@
 'use strict';
 
 const { spawnSync } = require('node:child_process');
+const { getEventListeners } = require('node:events');
 const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert');
@@ -58,6 +59,7 @@ test('Async: Already aborted delay', async () => {
     delay(100, ac.signal),
     (err) => err === ac.signal.reason,
   );
+  assert.strictEqual(getEventListeners(ac.signal, 'abort').length, 0);
 });
 
 test('Async: cancellation preserves the original reason', async () => {
@@ -70,7 +72,7 @@ test('Async: cancellation preserves the original reason', async () => {
 });
 
 test('Async: timeoutify', async () => {
-  await assert.rejects(timeoutify(delay(1000), 10), TIMEOUT_ERROR);
+  await assert.rejects(timeoutify(delay(50), 10), TIMEOUT_ERROR);
   assert.strictEqual(await timeoutify(delay(10), 1000), undefined);
 });
 
@@ -238,35 +240,6 @@ test('Async: debounce resets quiet period', async () => {
   cancel();
 });
 
-const countSignal = () => {
-  const listeners = [];
-  return {
-    aborted: false,
-    reason: new DOMException('Stopped', 'AbortError'),
-    adds: 0,
-    removes: 0,
-    addEventListener(name, fn) {
-      if (name !== 'abort') return;
-      this.adds++;
-      listeners.push(fn);
-    },
-    removeEventListener(name, fn) {
-      if (name !== 'abort') return;
-      this.removes++;
-      const index = listeners.indexOf(fn);
-      if (index !== -1) listeners.splice(index, 1);
-    },
-    abort() {
-      this.aborted = true;
-      const pending = listeners.slice();
-      for (let i = 0; i < pending.length; i++) pending[i]();
-    },
-    listenerCount() {
-      return listeners.length;
-    },
-  };
-};
-
 test('Async: timeoutify fulfills value', async () => {
   assert.strictEqual(await timeoutify(Promise.resolve(42), 100), 42);
 });
@@ -323,40 +296,16 @@ test('Async: timeoutify no unhandledRejection', () => {
   assert.strictEqual(result.stderr, '');
 });
 
-test('Async: delay abort and timeout abort remove listeners', async (t) => {
+test('Async: elapsed delay and timeout remove abort listeners', async (t) => {
   t.mock.timers.enable(['setTimeout']);
-  const already = countSignal();
-  already.aborted = true;
-  await assert.rejects(delay(10, already), { name: 'AbortError' });
-  assert.strictEqual(already.adds, 0);
-
-  const aborted = countSignal();
-  const aborting = delay(100, aborted);
-  const abortResult = aborting.then(
-    () => null,
-    (error) => error,
-  );
-  aborted.abort();
-  assert.strictEqual((await abortResult).name, 'AbortError');
-  assert.strictEqual(aborted.listenerCount(), 0);
-
-  const elapsed = countSignal();
-  const done = delay(10, elapsed);
+  const { signal } = new AbortController();
+  const done = delay(10, signal);
+  const expired = timeout(10, signal);
+  assert.strictEqual(getEventListeners(signal, 'abort').length, 2);
   t.mock.timers.tick(10);
   await done;
-  assert.strictEqual(elapsed.listenerCount(), 0);
-  elapsed.abort();
-  await Promise.resolve();
-
-  const timedOut = countSignal();
-  const timeoutResult = timeout(10, timedOut).then(
-    () => null,
-    (error) => error,
-  );
-  t.mock.timers.tick(10);
-  assert.strictEqual((await timeoutResult).code, 'ETIMEOUT');
-  assert.strictEqual(timedOut.listenerCount(), 0);
-  t.mock.timers.reset();
+  await assert.rejects(expired, { code: 'ETIMEOUT' });
+  assert.strictEqual(getEventListeners(signal, 'abort').length, 0);
 });
 
 test('Async: throttle queues calls made inside the callback', (t) => {

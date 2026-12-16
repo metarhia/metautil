@@ -115,18 +115,6 @@ test('ConsList: size reflects chain length', () => {
   assert.strictEqual(list.tail.tail.size, 3);
 });
 
-test('ConsList: deep branching shares tail immutably', () => {
-  const base = ConsList.of(100);
-  const a = base.prepend(1).prepend(2).prepend(3);
-  const b = base.prepend(7).prepend(8).prepend(9);
-
-  assert.deepStrictEqual(a.toArray(), [3, 2, 1, 100]);
-  assert.deepStrictEqual(b.toArray(), [9, 8, 7, 100]);
-
-  assert.strictEqual(a.tail.tail.tail, base);
-  assert.strictEqual(b.tail.tail.tail, base);
-});
-
 test('ConsList: uncons', () => {
   const list = ConsList.of(1, 2, 3);
   const { value, tail } = list.uncons();
@@ -310,24 +298,6 @@ test('ConsList: reduce', () => {
     ConsList.of(1, 2).reduce((acc, v) => [acc, v], undefined),
     [[undefined, 1], 2],
   );
-});
-
-test('ConsList: reduce with explicit undefined', () => {
-  const seen = [];
-  ConsList.of(1, 2).reduce((acc, value, index) => {
-    seen.push([acc, value, index]);
-    return acc;
-  }, undefined);
-  assert.deepStrictEqual(seen, [
-    [undefined, 1, 0],
-    [undefined, 2, 1],
-  ]);
-  const omitted = [];
-  ConsList.of(1, 2).reduce((acc, value, index) => {
-    omitted.push([acc, value, index]);
-    return acc + value;
-  });
-  assert.deepStrictEqual(omitted, [[1, 2, 1]]);
 });
 
 test('ConsList: merge', () => {

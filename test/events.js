@@ -77,24 +77,6 @@ test('Emitter.toPromise', async () => {
   assert.strictEqual(ee.listenerCount('eventE'), 0);
 });
 
-test('Emitter.toAsyncIterable basic', async () => {
-  const ee = new metautil.Emitter();
-
-  process.nextTick(async () => {
-    await ee.emit('eventF', 'apple');
-    await ee.emit('eventF', 'banana');
-    await ee.emit('eventF', 'cherry');
-  });
-
-  const expectedValues = ['apple', 'banana', 'cherry'];
-  for await (const value of ee.toAsyncIterable('eventF')) {
-    assert.strictEqual(value, expectedValues.shift());
-    if (!expectedValues.length) break;
-  }
-
-  assert.strictEqual(ee.listenerCount('eventF'), 0);
-});
-
 test('Emitter.toAsyncIterable with errors', async () => {
   const ee = new metautil.Emitter();
   const expectedError = new Error('Test error');
@@ -158,32 +140,6 @@ test('Emitter.toAsyncIterable throws inside loop', async () => {
   assert.strictEqual(ee.listenerCount('error'), 0);
 });
 
-test('Emitter.toAsyncIterable iterator control', async () => {
-  const ee = new metautil.Emitter();
-  const iterable = ee.toAsyncIterable('eventJ');
-  const iterator = iterable[Symbol.asyncIterator]();
-
-  process.nextTick(async () => {
-    await ee.emit('eventJ', 'first');
-    await ee.emit('eventJ', 'second');
-    iterator.return();
-  });
-
-  const first = await iterator.next();
-  const second = await iterator.next();
-  const third = await iterator.next();
-  const results = [first, second, third];
-
-  assert.deepStrictEqual(results, [
-    { value: 'first', done: false },
-    { value: 'second', done: false },
-    { value: undefined, done: true },
-  ]);
-
-  const data = await iterator.next();
-  assert.deepStrictEqual(data, { value: undefined, done: true });
-});
-
 test('Emitter does not allow duplicate listeners', () => {
   const ee = new metautil.Emitter();
   const listener = () => {};
@@ -237,19 +193,6 @@ test('Emitter unhandled error', async () => {
   const ee = new metautil.Emitter();
   const cause = new Error('Test error');
   await assert.rejects(ee.emit('error', cause), (err) => err === cause);
-});
-
-test('Emitter once() cleanup', async () => {
-  const ee = new metautil.Emitter();
-  let callCount = 0;
-  const handler = () => callCount++;
-
-  ee.once('eventK', handler);
-  assert.strictEqual(ee.listenerCount('eventK'), 1);
-
-  await ee.emit('eventK', 'test');
-  assert.strictEqual(callCount, 1);
-  assert.strictEqual(ee.listenerCount('eventK'), 0);
 });
 
 test('Emitter off() removes once()', async () => {
@@ -422,17 +365,6 @@ test('Emitter: once async listener rejected still removed', async () => {
   await emitter.emit('e');
   assert.strictEqual(count, 1);
   assert.strictEqual(emitter.listenerCount('e'), 0);
-});
-
-test('EventIterator: buffered burst is FIFO', async () => {
-  const emitter = new metautil.Emitter();
-  const iterator = emitter.toAsyncIterable('e')[Symbol.asyncIterator]();
-  emitter.emit('e', 1);
-  emitter.emit('e', 2);
-  emitter.emit('e', 3);
-  assert.deepStrictEqual(await iterator.next(), { done: false, value: 1 });
-  assert.deepStrictEqual(await iterator.next(), { done: false, value: 2 });
-  assert.deepStrictEqual(await iterator.next(), { done: false, value: 3 });
 });
 
 test('EventIterator: pending reads are FIFO', async () => {

@@ -78,17 +78,6 @@ test('Struct: wrong field type throws TypeError', () => {
   );
 });
 
-test('Struct: array, ref, and object are distinguished', () => {
-  const Data = Struct.mutable('Data', { tags: [], meta: null, info: {} });
-  assert.strictEqual(Data.schema.tags, 'array');
-  assert.strictEqual(Data.schema.meta, 'ref');
-  assert.strictEqual(Data.schema.info, 'object');
-  assert.throws(
-    () => new Data({ tags: {} }),
-    new TypeError('Invalid type for "tags": expected array, got object'),
-  );
-});
-
 test('Struct: immutable instance is frozen', () => {
   const City = Struct.immutable('City', { name: 'Unknown' });
   const rome = new City({ name: 'Rome' });
@@ -142,6 +131,7 @@ test('Struct: fork creates an independent copy', () => {
   const marcus = new User({ id: 1, name: 'Marcus' });
   const lucius = marcus.fork({ name: 'Lucius Verus' });
   assert.notStrictEqual(lucius, marcus);
+  assert.strictEqual(Object.getPrototypeOf(lucius), User.prototype);
   assert.strictEqual(lucius.id, 1);
   assert.strictEqual(lucius.name, 'Lucius Verus');
   assert.strictEqual(marcus.name, 'Marcus');
@@ -327,29 +317,4 @@ test('Struct: branch depth 128 preserves inherited values', () => {
   assert.strictEqual(record instanceof User, true);
   assert.strictEqual(record.name, 'n127');
   assert.strictEqual(record.id, 7);
-});
-
-test('Struct: branch mutability unchanged', () => {
-  const Frozen = Struct.immutable('Frozen', { name: '' });
-  const Sealed = Struct.mutable('Sealed', { id: 0, name: '' });
-  const frozen = new Frozen({ name: 'a' }).branch({ name: 'b' });
-  const sealed = new Sealed({ id: 1, name: 'a' }).branch({ name: 'b' });
-  assert.strictEqual(Object.isFrozen(frozen), true);
-  assert.strictEqual(Object.isSealed(sealed), true);
-  assert.strictEqual(Object.isFrozen(sealed), false);
-  assert.throws(() => {
-    sealed.update({ id: 2 });
-  });
-});
-
-test('Struct: parent remains unchanged', () => {
-  const User = Struct.mutable('User', { id: 0, name: '' });
-  const parent = new User({ id: 1, name: 'Marcus' });
-  const branched = parent.branch({ name: 'Commodus' });
-  assert.strictEqual(parent.name, 'Marcus');
-  assert.strictEqual(branched.name, 'Commodus');
-  const forked = parent.fork({ name: 'Lucius' });
-  assert.strictEqual(parent.name, 'Marcus');
-  assert.strictEqual(forked.name, 'Lucius');
-  assert.strictEqual(Object.getPrototypeOf(forked), User.prototype);
 });

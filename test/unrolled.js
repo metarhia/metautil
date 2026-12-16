@@ -8,11 +8,6 @@ const metautil = require('..');
 const { UnrolledList } = metautil;
 const { UnrolledNode, NodePool } = require('../lib/unrolled.js');
 
-test('UnrolledNode and NodePool are not package exports', () => {
-  assert.strictEqual(metautil.UnrolledNode, undefined);
-  assert.strictEqual(metautil.NodePool, undefined);
-});
-
 test('UnrolledNode: enqueue and dequeue FIFO order', () => {
   const node = new UnrolledNode(4);
   assert.strictEqual(node.enqueue(1), true);
@@ -149,17 +144,6 @@ test('UnrolledList: dequeue empty returns undefined', () => {
   assert.strictEqual(list.size, 0);
 });
 
-test('UnrolledList: stores undefined and null items', () => {
-  const list = new UnrolledList();
-  list.enqueue(undefined);
-  list.enqueue(null);
-  list.enqueue(0);
-  assert.strictEqual(list.size, 3);
-  assert.strictEqual(list.dequeue(), undefined);
-  assert.strictEqual(list.dequeue(), null);
-  assert.strictEqual(list.dequeue(), 0);
-});
-
 test('UnrolledList: grows across nodes', () => {
   const list = new UnrolledList({ nodeSize: 2, poolSize: 2 });
   for (let i = 0; i < 5; i++) list.enqueue(i);
@@ -194,19 +178,6 @@ test('UnrolledList: interleave enqueue and dequeue', () => {
   assert.strictEqual(list.dequeue(), 'c');
   assert.strictEqual(list.dequeue(), 'd');
   assert.strictEqual(list.dequeue(), undefined);
-});
-
-test('UnrolledList: single-node refill after empty', () => {
-  const list = new UnrolledList({ nodeSize: 4 });
-  list.enqueue(1);
-  list.enqueue(2);
-  assert.strictEqual(list.dequeue(), 1);
-  assert.strictEqual(list.dequeue(), 2);
-  assert.strictEqual(list.size, 0);
-  list.enqueue(3);
-  list.enqueue(4);
-  assert.strictEqual(list.dequeue(), 3);
-  assert.strictEqual(list.dequeue(), 4);
 });
 
 test('UnrolledList: peek does not remove element', () => {

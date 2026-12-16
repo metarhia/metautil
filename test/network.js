@@ -193,105 +193,33 @@ test(
   },
 );
 
-test('Network: httpApiCall (POST)', async () => {
-  const expectedBody = '{"key":"value"}';
-  const expectedLength = Buffer.byteLength(expectedBody).toString();
+const API_CALLS = [
+  { name: 'POST', method: 'POST', body: '{"key":"value"}', length: '15' },
+  { name: 'POST without body', method: 'POST', length: '0' },
+  { name: 'GET', method: 'GET' },
+];
 
-  const server = http.createServer();
-
-  server.on('request', async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-
-    assert.strictEqual(body, expectedBody);
-    assert.strictEqual(req.headers['content-length'], expectedLength);
-    assert.strictEqual(req.headers['content-type'], 'application/json');
-    assert.strictEqual(req.headers['custom-header'], 'custom-value');
-    assert.strictEqual(req.method, 'POST');
-
-    res.end('{"key":"value"}');
+for (const { name, method, body, length } of API_CALLS) {
+  test(`Network: httpApiCall (${name})`, async () => {
+    const { server, url } = await startServer(async (req, res) => {
+      let received = '';
+      for await (const chunk of req) received += chunk;
+      assert.strictEqual(received, body ?? '');
+      assert.strictEqual(req.headers['content-length'], length);
+      assert.strictEqual(req.headers['content-type'], 'application/json');
+      assert.strictEqual(req.headers['custom-header'], 'custom-value');
+      assert.strictEqual(req.method, method);
+      res.end('{"key":"value"}');
+    });
+    const headers = { 'Custom-Header': 'custom-value' };
+    try {
+      const res = await metautil.httpApiCall(url, { method, headers, body });
+      assert.deepStrictEqual(res, { key: 'value' });
+    } finally {
+      server.close();
+    }
   });
-
-  server.listen(0);
-
-  await once(server, 'listening');
-
-  const url = `http://localhost:${server.address().port}`;
-  const headers = { 'Custom-Header': 'custom-value' };
-  const body = '{"key":"value"}';
-  const method = 'POST';
-
-  try {
-    const res = await metautil.httpApiCall(url, { method, headers, body });
-    assert.deepStrictEqual(res, { key: 'value' });
-  } catch (err) {
-    assert.ifError(err);
-  }
-
-  server.close();
-});
-
-test('Network: httpApiCall (POST without body)', async () => {
-  const server = http.createServer();
-
-  server.on('request', async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-
-    assert.strictEqual(req.headers['content-length'], '0');
-    assert.strictEqual(req.headers['content-type'], 'application/json');
-    assert.strictEqual(req.headers['custom-header'], 'custom-value');
-    assert.strictEqual(req.method, 'POST');
-    assert.strictEqual(body, '');
-
-    res.end('{"key":"value"}');
-  });
-
-  server.listen(0);
-
-  await once(server, 'listening');
-
-  const url = `http://localhost:${server.address().port}`;
-  const headers = { 'Custom-Header': 'custom-value' };
-
-  try {
-    const res = await metautil.httpApiCall(url, { method: 'POST', headers });
-    assert.deepStrictEqual(res, { key: 'value' });
-  } catch (err) {
-    assert.ifError(err);
-  }
-
-  server.close();
-});
-
-test('Network: httpApiCall (GET)', async () => {
-  const server = http.createServer();
-
-  server.on('request', (req, res) => {
-    assert.strictEqual(req.headers['content-length'], undefined);
-    assert.strictEqual(req.headers['content-type'], 'application/json');
-    assert.strictEqual(req.headers['custom-header'], 'custom-value');
-    assert.strictEqual(req.method, 'GET');
-
-    res.end('{"key":"value"}');
-  });
-
-  server.listen(0);
-
-  await once(server, 'listening');
-
-  const url = `http://localhost:${server.address().port}`;
-  const headers = { 'Custom-Header': 'custom-value' };
-
-  try {
-    const res = await metautil.httpApiCall(url, { method: 'GET', headers });
-    assert.deepStrictEqual(res, { key: 'value' });
-  } catch (err) {
-    assert.ifError(err);
-  }
-
-  server.close();
-});
+}
 
 test('Network: ipToInt rejects noncanonical octets', () => {
   const samples = [
