@@ -40,11 +40,6 @@ const keep = (value) => {
   sink = (sink + extra) | 0;
 };
 
-const median = (values) => {
-  const sorted = values.slice().sort((left, right) => left - right);
-  return sorted[Math.floor(sorted.length / 2)];
-};
-
 const percentile = (values, ratio) => {
   const sorted = values.slice().sort((left, right) => left - right);
   const index = Math.ceil(sorted.length * ratio) - 1;
@@ -76,7 +71,7 @@ const measure = async (item) => {
     keep(await item.run());
     samples.push(performance.now() - start);
   }
-  const elapsed = median(samples);
+  const elapsed = percentile(samples, 0.5);
   const opsPerSec = item.ops / (elapsed / 1000);
   const nsPerOp = (elapsed * 1e6) / item.ops;
   let retained = 'n/a';

@@ -297,20 +297,18 @@ const duration = (s) => {
 
 const twoDigit = (n) => n.toString().padStart(2, '0');
 
-const utcDate = (date) => {
+const nowDate = (date = new Date()) => {
   const yyyy = date.getUTCFullYear().toString();
   const mm = twoDigit(date.getUTCMonth() + 1);
   const dd = twoDigit(date.getUTCDate());
   return `${yyyy}-${mm}-${dd}`;
 };
 
-const nowDate = (date = new Date()) => utcDate(date);
-
 const nowDateTimeUTC = (date = new Date(), timeSep = ':') => {
   const hh = twoDigit(date.getUTCHours());
   const min = twoDigit(date.getUTCMinutes());
   const ss = twoDigit(date.getUTCSeconds());
-  return `${utcDate(date)}T${hh}${timeSep}${min}${timeSep}${ss}`;
+  return `${nowDate(date)}T${hh}${timeSep}${min}${timeSep}${ss}`;
 };
 
 const MONTHS = [
@@ -501,22 +499,20 @@ const unflatObject = (source, fields) => {
     const key = keys[i];
     const value = readOwn(source, key);
     const prefix = fields.find((name) => key.startsWith(name));
-    if (prefix !== undefined) {
-      if (Object.hasOwn(source, prefix)) {
-        throw new Error(`Can not combine keys: key "${prefix}" already exists`);
-      }
-      const newKey = key.substring(prefix.length).toLowerCase();
-      const section = readOwn(result, prefix);
-      if (section !== undefined) {
-        writeObjectKey(section, newKey, value);
-      } else {
-        const created = {};
-        writeObjectKey(created, newKey, value);
-        writeObjectKey(result, prefix, created);
-      }
+    if (prefix === undefined) {
+      writeObjectKey(result, key, value);
       continue;
     }
-    writeObjectKey(result, key, value);
+    if (Object.hasOwn(source, prefix)) {
+      throw new Error(`Can not combine keys: key "${prefix}" already exists`);
+    }
+    let section = readOwn(result, prefix);
+    if (section === undefined) {
+      section = {};
+      writeObjectKey(result, prefix, section);
+    }
+    const newKey = key.substring(prefix.length).toLowerCase();
+    writeObjectKey(section, newKey, value);
   }
   return result;
 };
@@ -642,7 +638,6 @@ class Collector {
   }
 
   #expire() {
-    this.#timer = null;
     try {
       const defaults = this.defaults;
       for (const key of Object.keys(defaults)) {
@@ -742,10 +737,8 @@ class Collector {
   #finish(state, cause) {
     if (this.done) return;
     this.#state = state;
-    if (this.#timer !== null) {
-      clearTimeout(this.#timer);
-      this.#timer = null;
-    }
+    clearTimeout(this.#timer);
+    this.#timer = null;
     if (state === 'rejected') {
       this.#cause = cause;
       this.#controller ??= new AbortController();
@@ -889,10 +882,9 @@ class CircularBuffer {
     const buffer = this.#buffer;
     const mask = buffer.length - 1;
     const head = this.#head;
-    const hasInitial = rest.length > 0;
     let index = 0;
-    let result = hasInitial ? rest[0] : undefined;
-    if (!hasInitial) {
+    let result = rest[0];
+    if (rest.length === 0) {
       if (size === 0) throw new TypeError('CircularBuffer is empty');
       result = buffer[head];
       index = 1;
@@ -1197,15 +1189,12 @@ class Emitter {
 
   listeners(eventName) {
     if (eventName === undefined) throw new Error('Expected eventName');
-    const event = this.#events.get(eventName);
-    if (event === undefined) return [];
-    return event.on.slice();
+    return this.#events.get(eventName)?.on.slice() ?? [];
   }
 
   listenerCount(eventName) {
     if (eventName === undefined) throw new Error('Expected eventName');
-    const event = this.#events.get(eventName);
-    return event === undefined ? 0 : event.on.length;
+    return this.#events.get(eventName)?.on.length ?? 0;
   }
 
   eventNames() {
@@ -2538,18 +2527,11 @@ class ConsList {
   }
 
   static merge(...lists) {
-    const count = lists.length;
-    if (count === 0) return ConsList.empty;
-    let result = lists[count - 1];
-    for (let i = count - 2; i >= 0; i--) {
+    let result = ConsList.empty;
+    for (let i = lists.length - 1; i >= 0; i--) {
       const list = lists[i];
-      if (list.isEmpty()) continue;
-      if (result.isEmpty()) {
-        result = list;
-        continue;
-      }
-      const values = list.toArray();
-      result = ConsList.#prependAll(values, result);
+      if (result.isEmpty()) result = list;
+      else result = ConsList.#prependAll(list.toArray(), result);
     }
     return result;
   }
@@ -2559,8 +2541,7 @@ class ConsList {
   }
 
   get tail() {
-    if (this.#next === null) return ConsList.empty;
-    return this.#next;
+    return this.#next ?? ConsList.empty;
   }
 
   get size() {
@@ -2673,10 +2654,9 @@ class ConsList {
   reduce(fn, ...rest) {
     const size = this.#size;
     let current = this;
-    const hasInitial = rest.length > 0;
     let index = 0;
-    let result = hasInitial ? rest[0] : undefined;
-    if (!hasInitial) {
+    let result = rest[0];
+    if (rest.length === 0) {
       if (size === 0) throw new TypeError('ConsList is empty');
       result = current.#value;
       current = current.#next;
@@ -3163,28 +3143,16 @@ class Struct {
 
 const UINT32_MAX = 0xffffffff;
 const BUF_LEN = 1024;
-const BUF_SIZE = BUF_LEN * Uint32Array.BYTES_PER_ELEMENT;
-
-const randomBuffer = crypto.getRandomValues(new Uint8Array(BUF_SIZE));
 
 const randomPrefetcher = {
-  buf: randomBuffer,
-  view: new DataView(
-    randomBuffer.buffer,
-    randomBuffer.byteOffset,
-    randomBuffer.byteLength,
-  ),
+  buf: crypto.getRandomValues(new Uint32Array(BUF_LEN)),
   pos: 0,
   next() {
-    const { buf, view, pos } = this;
-    let start = pos;
-    if (start === buf.length) {
-      start = 0;
-      crypto.getRandomValues(buf);
+    if (this.pos === BUF_LEN) {
+      crypto.getRandomValues(this.buf);
+      this.pos = 0;
     }
-    const rnd = view.getUint32(start, true) / (UINT32_MAX + 1);
-    this.pos = start + Uint32Array.BYTES_PER_ELEMENT;
-    return rnd;
+    return this.buf[this.pos++] / (UINT32_MAX + 1);
   },
 };
 

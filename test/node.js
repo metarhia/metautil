@@ -9,20 +9,7 @@ const path = require('node:path');
 
 const metatests = require('metatests');
 const metautil = require('..');
-
-const testRandom = (random) => {
-  assert.strictEqual(random(100, 100), 100);
-  assert.strictEqual(random(-100, -100), -100);
-  assert.strictEqual(random(0, 0), 0);
-  for (let i = 0; i < 200; i++) {
-    const fraction = random();
-    assert(fraction >= 0 && fraction < 1);
-    const upTo = random(100);
-    assert(Number.isInteger(upTo) && upTo >= 0 && upTo <= 100);
-    const between = random(100, 200);
-    assert(Number.isInteger(between) && between >= 100 && between <= 200);
-  }
-};
+const { testRandom } = require('../fixtures/random.js');
 
 test('Crypto: cryptoRandom', async () => {
   testRandom(metautil.cryptoRandom);
