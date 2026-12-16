@@ -193,6 +193,20 @@ test(
   },
 );
 
+test('Network: httpApiCall (error status without body)', async () => {
+  const { server, url } = await startServer((req, res) => {
+    res.statusCode = 404;
+    res.end();
+  });
+  try {
+    await assert.rejects(metautil.httpApiCall(url, { method: 'HEAD' }), {
+      message: `HTTP status code 404 for HEAD ${url}`,
+    });
+  } finally {
+    server.close();
+  }
+});
+
 const API_CALLS = [
   { name: 'POST', method: 'POST', body: '{"key":"value"}', length: '15' },
   { name: 'POST without body', method: 'POST', length: '0' },
