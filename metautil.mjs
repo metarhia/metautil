@@ -228,6 +228,24 @@ const base64urlToBytes = (text) => {
   return value === 0 ? bytes : null;
 };
 
+// Parts are checked first: set() would truncate wider elements silently
+const concatBytes = (...parts) => {
+  let length = 0;
+  for (let i = 0; i < parts.length; i++) {
+    if (!isUint8Array(parts[i])) {
+      throw new TypeError('concatBytes expects Uint8Array parts');
+    }
+    length += parts[i].length;
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (let i = 0; i < parts.length; i++) {
+    bytes.set(parts[i], offset);
+    offset += parts[i].length;
+  }
+  return bytes;
+};
+
 // array.js
 
 const sample = (array, random = Math.random) => {
@@ -3679,6 +3697,7 @@ export {
   hexToBytes,
   bytesToBase64url,
   base64urlToBytes,
+  concatBytes,
   sample,
   shuffle,
   projection,

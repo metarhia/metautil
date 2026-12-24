@@ -281,10 +281,12 @@ Decoders return `null` for malformed input instead of throwing.
 - `base64urlToBytes(text: string): Uint8Array | null` — `null` unless `text`
   is a string of `A-Za-z0-9_-` only (no `=`, `+`, `/` or whitespace), its
   length is not `4n + 1` and the unused bits of the last character are zero
+- `concatBytes(...parts: Uint8Array[]): Uint8Array` — always a new array,
+  empty for no parts; throws `TypeError` unless every part is a `Uint8Array`
 
-Encoders throw `TypeError` unless the argument is a `Uint8Array` (a `Buffer`
-or an array from another realm qualifies), so an `ArrayBuffer` or a
-`Uint16Array` is never encoded as wrong text.
+Encoders and `concatBytes` throw `TypeError` unless the argument is a
+`Uint8Array` (a `Buffer` or an array from another realm qualifies), so an
+`ArrayBuffer`, a `Uint16Array` or a plain array is never read as wrong bytes.
 
 ```js
 const bytes = hexToBytes('00ff10'); // Uint8Array [0, 255, 16]
@@ -296,6 +298,10 @@ const text = bytesToBase64url(Uint8Array.of(251, 255)); // '-_8'
 base64urlToBytes(text); // Uint8Array [251, 255]
 base64urlToBytes('-_8='); // null: padding
 base64urlToBytes('-_9'); // null: the same bytes as '-_8'
+
+const head = Uint8Array.of(1, 2);
+concatBytes(head, Uint8Array.of(3)); // Uint8Array [1, 2, 3]
+concatBytes(head) === head; // false: a copy
 ```
 
 A decoder reports a failure the same way as `jsonParse`, so the caller picks

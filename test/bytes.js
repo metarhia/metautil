@@ -10,6 +10,7 @@ const {
   hexToBytes,
   bytesToBase64url,
   base64urlToBytes,
+  concatBytes,
 } = require('..');
 
 // Deterministic generator, so a failure is reproducible
@@ -452,4 +453,95 @@ test('Bytes: base64urlToBytes agrees with the xxii.chat vectors', () => {
     assert.equal(bytes.length, length, text);
     assert.equal(bytesToBase64url(bytes), text);
   }
+});
+
+test('Bytes: concatBytes joins parts in order', () => {
+  const a = Uint8Array.of(1, 2);
+  const b = Uint8Array.of(3);
+  const c = Uint8Array.of(4, 5, 6);
+  assert.deepEqual(concatBytes(a, b), Uint8Array.of(1, 2, 3));
+  assert.deepEqual(concatBytes(b, a), Uint8Array.of(3, 1, 2));
+  assert.deepEqual(concatBytes(a, b, c), Uint8Array.of(1, 2, 3, 4, 5, 6));
+  assert.deepEqual(concatBytes(a, a, a), Uint8Array.of(1, 2, 1, 2, 1, 2));
+  const empty = new Uint8Array(0);
+  assert.deepEqual(concatBytes(empty, a, empty, b, empty), concatBytes(a, b));
+  assert.deepEqual(concatBytes(empty, empty), empty);
+  assert.deepEqual(a, Uint8Array.of(1, 2));
+});
+
+test('Bytes: concatBytes always returns a new plain Uint8Array', () => {
+  const none = concatBytes();
+  assert.equal(isPlainBytes(none), true);
+  assert.equal(none.length, 0);
+  assert.notEqual(concatBytes(), none);
+
+  const source = Uint8Array.of(1, 2, 3);
+  const copy = concatBytes(source);
+  assert.notEqual(copy, source);
+  assert.notEqual(copy.buffer, source.buffer);
+  assert.deepEqual(copy, source);
+  copy[0] = 9;
+  assert.equal(source[0], 1);
+
+  const empty = new Uint8Array(0);
+  assert.notEqual(concatBytes(empty), empty);
+
+  const joined = concatBytes(Buffer.from([1]), Buffer.from([2]));
+  assert.equal(isPlainBytes(joined), true);
+  assert.equal(Buffer.isBuffer(joined), false);
+  assert.equal(joined.byteOffset, 0);
+  assert.equal(joined.buffer.byteLength, 2);
+  assert.deepEqual(joined, Uint8Array.of(1, 2));
+});
+
+test('Bytes: concatBytes reads only the bytes a part views', () => {
+  const backing = Uint8Array.of(9, 1, 2, 9, 3, 9);
+  const first = backing.subarray(1, 3);
+  const second = new Uint8Array(backing.buffer, 4, 1);
+  assert.deepEqual(concatBytes(first, second), Uint8Array.of(1, 2, 3));
+  const pooled = Buffer.from('ab');
+  assert.deepEqual(concatBytes(pooled, pooled), Uint8Array.of(97, 98, 97, 98));
+});
+
+// Impress runs application code in vm contexts: instanceof fails there
+test('Bytes: concatBytes accepts parts from another realm', () => {
+  const foreign = vm.runInNewContext('new Uint8Array([1, 2])');
+  assert.equal(foreign instanceof Uint8Array, false);
+  const joined = concatBytes(foreign, Uint8Array.of(3), foreign);
+  assert.equal(isPlainBytes(joined), true);
+  assert.deepEqual(joined, Uint8Array.of(1, 2, 3, 1, 2));
+  const wide = vm.runInNewContext('new Uint16Array([1, 2])');
+  assert.throws(() => concatBytes(wide), TypeError);
+});
+
+test('Bytes: concatBytes refuses a part that is not a Uint8Array', () => {
+  const part = Uint8Array.of(1);
+  const expected = {
+    name: 'TypeError',
+    message: 'concatBytes expects Uint8Array parts',
+  };
+  for (const value of NOT_BYTES) {
+    assert.throws(() => concatBytes(value), expected);
+    assert.throws(() => concatBytes(value, part), expected);
+    assert.throws(() => concatBytes(part, value, part), expected);
+    assert.throws(() => concatBytes(part, part, value), expected);
+  }
+  assert.throws(() => concatBytes([part, part]), expected);
+  assert.throws(() => concatBytes(Uint16Array.of(0x0102)), expected);
+  assert.throws(() => concatBytes(part, [256, 257]), expected);
+});
+
+test('Bytes: concatBytes matches Buffer.concat', () => {
+  const random = createRandom(5);
+  for (let i = 0; i < 200; i++) {
+    const parts = [];
+    const count = random(8);
+    for (let j = 0; j < count; j++) parts.push(randomBytes(random, random(40)));
+    const expected = new Uint8Array(Buffer.concat(parts));
+    assert.deepEqual(concatBytes(...parts), expected);
+  }
+  const many = Array.from({ length: 1000 }, (_, i) => Uint8Array.of(i & 255));
+  const joined = concatBytes(...many);
+  assert.equal(joined.length, 1000);
+  assert.equal(joined[999], 999 & 255);
 });

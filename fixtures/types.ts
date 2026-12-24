@@ -5,6 +5,7 @@ import {
   bytesToHex,
   chunksOf,
   collect,
+  concatBytes,
   Emitter,
   hexToBytes,
   isIntegerInRange,
@@ -152,6 +153,10 @@ const key: Uint8Array | null = base64urlToBytes('-_8');
 const text: string = bytesToBase64url(key ?? new Uint8Array(0));
 // @ts-expect-error the decoder may return null
 const unchecked: Uint8Array = base64urlToBytes(text);
+
+const joined: Uint8Array = concatBytes(new Uint8Array(1), Buffer.from('a'));
+// @ts-expect-error parts are passed as separate arguments
+concatBytes([joined, joined]);
 
 // @ts-expect-error hex text is decoded with hexToBytes first
 bytesToHex(hex);

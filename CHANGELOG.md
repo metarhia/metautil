@@ -131,6 +131,8 @@ different reason:
   `Uint8Array`, the decoder returns `null` for malformed text
 - Added `bytesToBase64url` and `base64urlToBytes`: unpadded base64url codec
   for `Uint8Array`, the decoder accepts only the canonical text, else `null`
+- Added `concatBytes`: joins `Uint8Array` parts into a new array and throws
+  `TypeError` for any other part
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 

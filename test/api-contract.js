@@ -38,6 +38,7 @@ const EXPORTS = [
   'bytesToSize',
   'chunksOf',
   'collect',
+  'concatBytes',
   'cons',
   'crcToken',
   'cryptoRandom',
