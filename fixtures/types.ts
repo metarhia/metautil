@@ -3,12 +3,14 @@ import {
   base64urlToBytes,
   bytesToBase64url,
   bytesToHex,
+  bytesToIp,
   chunksOf,
   collect,
   concatBytes,
   Emitter,
   hasExactKeys,
   hexToBytes,
+  ipToBytes,
   isIntegerInRange,
   isPlainObject,
   KeyedSemaphore,
@@ -220,3 +222,8 @@ const exact: boolean = hasExactKeys(parsed, PACKET_FIELDS);
 void exact;
 // @ts-expect-error field names are strings
 hasExactKeys(parsed, [1, 2]);
+
+const ipBytes: Uint8Array | null = ipToBytes('::FFFF:192.0.2.1');
+const ipText: string = ipBytes ? bytesToIp(ipBytes) : '';
+// @ts-expect-error an address is converted from bytes, not from text
+bytesToIp(ipText);

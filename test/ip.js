@@ -1,0 +1,562 @@
+'use strict';
+
+const net = require('node:net');
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+
+const metautil = require('..');
+
+const { ipToBytes, bytesToIp } = metautil;
+
+const RANDOM_CASES = 8000;
+const HEX_DIGITS = '0123456789abcdefABCDEF';
+const OCTETS = ['0', '1', '9', '10', '99', '100', '127', '199', '249', '255'];
+const FAMILIES = { 0: 0, 4: 4, 16: 6 };
+const JUNK = [':', '::', '.', '%', '/', ' ', 'g', '0', '1', 'f', '00000'];
+JUNK.push('256', '[', ']', '1.2.3.4', '-', '+', 'x', '\n', '\u0663', '\uff11');
+
+// Linear congruential generator: the same cases in every run
+const createRandom = (seed) => {
+  let state = seed;
+  return (limit) => {
+    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+    return (state >>> 8) % limit;
+  };
+};
+
+const hex = (bytes) => Buffer.from(bytes).toString('hex');
+
+const nodeText = (address) =>
+  new net.SocketAddress({ address, family: 'ipv6' }).address;
+
+const randomOctet = (random) =>
+  random(3) === 0 ? String(random(256)) : OCTETS[random(OCTETS.length)];
+
+const randomIpv4 = (random) => {
+  const octets = [];
+  for (let i = 0; i < 4; i++) octets.push(randomOctet(random));
+  return octets.join('.');
+};
+
+const randomGroup = (random) => {
+  const kind = random(10);
+  if (kind < 3) return '0';
+  if (kind < 4) return '0000';
+  let group = '';
+  const digits = 1 + random(4);
+  for (let i = 0; i < digits; i++) group += HEX_DIGITS[random(22)];
+  return group;
+};
+
+const randomGroups = (random, count) => {
+  const groups = [];
+  for (let i = 0; i < count; i++) groups.push(randomGroup(random));
+  return groups;
+};
+
+const randomIpv6 = (random) => {
+  const isDotted = random(4) === 0;
+  const total = isDotted ? 6 : 8;
+  const isFull = random(3) === 0;
+  const count = isFull ? total : random(total);
+  const split = isFull ? count : random(count + 1);
+  const head = randomGroups(random, split);
+  const tail = randomGroups(random, count - split);
+  if (isDotted) tail.push(randomIpv4(random));
+  if (isFull) return head.concat(tail).join(':');
+  return `${head.join(':')}::${tail.join(':')}`;
+};
+
+const mutate = (random, text) => {
+  const at = random(text.length + 1);
+  const kind = random(4);
+  const junk = JUNK[random(JUNK.length)];
+  const head = text.slice(0, at);
+  if (kind === 0) return head + junk + text.slice(at);
+  if (kind === 1) return head + text.slice(at + 1);
+  if (kind === 2) return head + junk + text.slice(at + 1);
+  return head + text.slice(at, at + 1 + random(3)) + text.slice(at);
+};
+
+const randomBytes = (random) => {
+  const bytes = new Uint8Array(16);
+  const kind = random(8);
+  if (kind === 0) bytes.fill(0xff, 10, 12);
+  const start = kind < 2 ? 12 : 0;
+  for (let i = start; i < 16; i += 2) {
+    if (random(2) === 0) continue;
+    bytes[i] = random(4) === 0 ? 0 : random(256);
+    bytes[i + 1] = random(256);
+  }
+  return bytes;
+};
+
+const spellGroup = (random, value) => {
+  const digits = value.toString(16);
+  const text = random(2) === 0 ? digits : digits.toUpperCase();
+  return text.padStart(1 + random(4), '0');
+};
+
+// One of the texts of the address: any case, padding, `::` and dotted tail
+const spell = (random, bytes) => {
+  const isDotted = random(4) === 0;
+  const count = isDotted ? 6 : 8;
+  const groups = [];
+  const zeros = [];
+  for (let i = 0; i < count; i++) {
+    const value = bytes[i * 2] * 256 + bytes[i * 2 + 1];
+    groups.push(spellGroup(random, value));
+    if (value === 0) zeros.push(i);
+  }
+  const tail = isDotted ? [bytes.subarray(12).join('.')] : [];
+  if (zeros.length === 0 || random(3) === 0) {
+    return groups.concat(tail).join(':');
+  }
+  const first = zeros[random(zeros.length)];
+  let last = first + 1;
+  while (last < count && zeros.includes(last) && random(4) !== 0) last++;
+  const head = groups.slice(0, first).join(':');
+  return `${head}::${groups.slice(last).concat(tail).join(':')}`;
+};
+
+const isCompatible = (bytes) => {
+  for (let i = 0; i < 12; i++) {
+    if (bytes[i] !== 0) return false;
+  }
+  return bytes[12] !== 0 || bytes[13] !== 0;
+};
+
+test('IP: ipToBytes reads IPv4', () => {
+  const cases = [
+    ['0.0.0.0', '00000000'],
+    ['0.0.0.1', '00000001'],
+    ['8.8.8.8', '08080808'],
+    ['10.0.0.1', '0a000001'],
+    ['127.0.0.1', '7f000001'],
+    ['192.168.1.10', 'c0a8010a'],
+    ['165.225.133.150', 'a5e18596'],
+    ['255.255.255.255', 'ffffffff'],
+  ];
+  for (const [text, expected] of cases) {
+    const bytes = ipToBytes(text);
+    assert.equal(bytes instanceof Uint8Array, true, text);
+    assert.equal(bytes.length, 4, text);
+    assert.equal(hex(bytes), expected, text);
+    assert.equal(net.isIPv4(text), true, text);
+    assert.equal(metautil.intToIp(metautil.ipToInt(text)), bytesToIp(bytes));
+  }
+});
+
+test('IP: ipToBytes refuses IPv4 that ipToInt refuses', () => {
+  const samples = [
+    '',
+    '.',
+    '...',
+    '1',
+    '1.2.3',
+    '1.2.3.',
+    '.1.2.3',
+    '1..2.3',
+    '1.2.3.4.',
+    '1.2.3.4.5',
+    '256.1.1.1',
+    '1.2.3.256',
+    '1.2.3.999',
+    '1.2.3.1000',
+    '01.2.3.4',
+    '1.2.3.04',
+    '1.2.3.00',
+    '0127.0.0.1',
+    '127.1',
+    '2130706433',
+    '0x7f.0.0.1',
+    '1foo.2.3.4',
+    '1.2.3.4x',
+    '-1.2.3.4',
+    '+1.2.3.4',
+    '1.2.3. 4',
+    ' 1.2.3.4',
+    '1.2.3.4 ',
+    '1.2.3.4\n',
+    '1.2.3.4/24',
+    '1.2.3.4:80',
+    '1.2.3.\u0664',
+    '1e1.2.3.4',
+    'a.b.c.d',
+    'wrong-string',
+  ];
+  for (const text of samples) {
+    assert.equal(ipToBytes(text), null, JSON.stringify(text));
+    assert.equal(Number.isNaN(metautil.ipToInt(text)), true, text);
+    assert.equal(net.isIP(text), 0, JSON.stringify(text));
+  }
+});
+
+test('IP: ipToBytes reads IPv6', () => {
+  const cases = [
+    ['::', '00000000000000000000000000000000'],
+    ['::1', '00000000000000000000000000000001'],
+    ['1::', '00010000000000000000000000000000'],
+    ['0:0:0:0:0:0:0:1', '00000000000000000000000000000001'],
+    ['0000:0000:0000:0000:0000:0000:0000:0001', `${'0'.repeat(31)}1`],
+    ['1:2:3:4:5:6:7:8', '00010002000300040005000600070008'],
+    ['2001:db8::1', '20010db8000000000000000000000001'],
+    ['2001:DB8::A', '20010db800000000000000000000000a'],
+    ['2001:0dB8:85a3::8A2e:370:7334', '20010db885a3000000008a2e03707334'],
+    ['fe80::1:2:3:4', 'fe800000000000000001000200030004'],
+    ['ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', 'f'.repeat(32)],
+    ['1:2:3:4:5:6:7::', '00010002000300040005000600070000'],
+    ['::2:3:4:5:6:7:8', '00000002000300040005000600070008'],
+    ['1:2:3::5:6:7:8', '00010002000300000005000600070008'],
+    ['1::8', '00010000000000000000000000000008'],
+    ['::ffff:192.0.2.1', '00000000000000000000ffffc0000201'],
+    ['::FFFF:c000:201', '00000000000000000000ffffc0000201'],
+    ['0:0:0:0:0:ffff:192.0.2.1', '00000000000000000000ffffc0000201'],
+    ['::192.0.2.1', '000000000000000000000000c0000201'],
+    ['64:ff9b::192.0.2.1', '0064ff9b0000000000000000c0000201'],
+    ['1:2:3:4:5:6:255.255.255.255', '000100020003000400050006ffffffff'],
+    ['1:2:3:4:5::0.0.0.0', '00010002000300040005000000000000'],
+    ['1::0.0.0.0', '00010000000000000000000000000000'],
+  ];
+  for (const [text, expected] of cases) {
+    const bytes = ipToBytes(text);
+    assert.equal(bytes instanceof Uint8Array, true, text);
+    assert.equal(bytes.length, 16, text);
+    assert.equal(hex(bytes), expected, text);
+    assert.equal(net.isIPv6(text), true, text);
+    assert.equal(hex(ipToBytes(nodeText(text))), expected, text);
+  }
+});
+
+test('IP: ipToBytes refuses malformed IPv6', () => {
+  const samples = [
+    ':',
+    ':::',
+    '::::',
+    ':1',
+    '1:',
+    ':1:2:3:4:5:6:7',
+    '1:2:3:4:5:6:7:',
+    ':1:2:3:4:5:6:7:8',
+    '1:2:3:4:5:6:7:8:',
+    ':::1',
+    '1:::',
+    '1:::2',
+    '1::2::3',
+    '::1::',
+    '1:2:3:4:5:6:7',
+    '1:2:3:4:5:6:7:8:9',
+    '1:2:3:4:5:6:7:8::',
+    '::1:2:3:4:5:6:7:8',
+    '1:2:3:4::5:6:7:8',
+    '12345::',
+    '::12345',
+    '00000::',
+    '1:2:3:4:5:6:7:00008',
+    '::g',
+    '::-1',
+    '::+1',
+    '::0x1',
+    ' ::1',
+    '::1 ',
+    ': :1',
+    '::1\n',
+    '\t::1',
+    '::1/128',
+    '2001:db8::/32',
+    '[::1]',
+    '[::1]:80',
+    '::1]',
+    '1:2:3:4:5:6:7:1.2.3.4',
+    '1:2:3:4:5:6::1.2.3.4',
+    '1:2:3:4:5:1.2.3.4',
+    '1:2:3:4:5:6:7:8:1.2.3.4',
+    '::1.2.3',
+    '::1.2.3.4.5',
+    '::1.2.3.256',
+    '::01.2.3.4',
+    '::1.2.3.04',
+    '::1.2.3.4:5',
+    '::1.2.3.4::',
+    '1.2.3.4::',
+    '1.2.3.4:5::',
+    '::1.2.3.',
+    '::.2.3.4',
+    '::1..3.4',
+    '::ffff:1.2.3.a',
+    '::ffff:0x1.2.3.4',
+    '::\uff11',
+    '\u0661::',
+  ];
+  for (const text of samples) {
+    assert.equal(ipToBytes(text), null, JSON.stringify(text));
+    assert.equal(net.isIP(text), 0, JSON.stringify(text));
+  }
+});
+
+test('IP: ipToBytes refuses a zone id that node:net accepts', () => {
+  const samples = ['::1%lo', 'fe80::1%eth0', 'fe80::1%1', '::ffff:1.2.3.4%a'];
+  for (const text of samples) {
+    assert.equal(net.isIPv6(text), true, text);
+    assert.equal(ipToBytes(text), null, text);
+    const address = text.slice(0, text.indexOf('%'));
+    assert.equal(bytesToIp(ipToBytes(address)), nodeText(text), text);
+  }
+  assert.equal(ipToBytes('fe80::1%'), null);
+  assert.equal(ipToBytes('%eth0'), null);
+});
+
+test('IP: ipToBytes returns null for non-strings', () => {
+  const address = [127, 0, 0, 1];
+  const text = { toString: () => '127.0.0.1' };
+  const samples = [undefined, null, 0, 1, 2130706433, 1n, true, NaN];
+  samples.push({}, [], address, text, new String('127.0.0.1'), () => '::1');
+  samples.push(Symbol('::1'), new Uint8Array(4), Buffer.from('127.0.0.1'));
+  for (const value of samples) assert.equal(ipToBytes(value), null);
+  assert.equal(ipToBytes(), null);
+});
+
+test('IP: ipToBytes returns a new array for each call', () => {
+  const first = ipToBytes('192.0.2.1');
+  const second = ipToBytes('192.0.2.1');
+  assert.notEqual(first, second);
+  first[0] = 10;
+  assert.equal(bytesToIp(second), '192.0.2.1');
+  assert.deepEqual(ipToBytes('::'), new Uint8Array(16));
+});
+
+test('IP: ipToBytes accepts exactly what node:net accepts', () => {
+  const random = createRandom(2026);
+  const found = { 0: 0, 4: 0, 6: 0 };
+  for (let i = 0; i < RANDOM_CASES; i++) {
+    let text = random(4) === 0 ? randomIpv4(random) : randomIpv6(random);
+    const mutations = random(3);
+    for (let j = 0; j < mutations; j++) text = mutate(random, text);
+    const expected = text.includes('%') ? 0 : net.isIP(text);
+    const bytes = ipToBytes(text);
+    const family = FAMILIES[bytes === null ? 0 : bytes.length];
+    assert.equal(family, expected, JSON.stringify(text));
+    found[family]++;
+    if (family === 0) continue;
+    assert.equal(family === 4 ? net.isIPv4(text) : net.isIPv6(text), true);
+    if (family === 4) {
+      assert.equal(hex(bytes), hex(text.split('.').map(Number)), text);
+      assert.equal(bytesToIp(bytes), text);
+      continue;
+    }
+    assert.equal(hex(ipToBytes(nodeText(text))), hex(bytes), text);
+    assert.equal(hex(ipToBytes(bytesToIp(bytes))), hex(bytes), text);
+  }
+  assert.equal(found[0] > 500 && found[4] > 500 && found[6] > 500, true);
+});
+
+test('IP: ipToBytes restores the bytes from every spelling', () => {
+  const random = createRandom(5952);
+  for (let i = 0; i < RANDOM_CASES; i++) {
+    const bytes = randomBytes(random);
+    const text = spell(random, bytes);
+    assert.equal(net.isIPv6(text), true, text);
+    assert.equal(hex(ipToBytes(text)), hex(bytes), text);
+  }
+});
+
+test('IP: ipToBytes agrees with net.BlockList on the address', () => {
+  const random = createRandom(4291);
+  for (let i = 0; i < 300; i++) {
+    const bytes = randomBytes(random);
+    const text = spell(random, bytes);
+    const other = Uint8Array.from(bytes);
+    other[15] ^= 1;
+    const list = new net.BlockList();
+    list.addAddress(bytesToIp(ipToBytes(text)), 'ipv6');
+    assert.equal(list.check(text, 'ipv6'), true, text);
+    assert.equal(list.check(nodeText(text), 'ipv6'), true, text);
+    assert.equal(list.check(bytesToIp(other), 'ipv6'), false, text);
+  }
+});
+
+test('IP: bytesToIp writes IPv4', () => {
+  assert.equal(bytesToIp(new Uint8Array([0, 0, 0, 0])), '0.0.0.0');
+  assert.equal(bytesToIp(new Uint8Array([127, 0, 0, 1])), '127.0.0.1');
+  assert.equal(bytesToIp(new Uint8Array([192, 168, 1, 10])), '192.168.1.10');
+  assert.equal(bytesToIp(Buffer.from('ffffffff', 'hex')), '255.255.255.255');
+  const random = createRandom(791);
+  for (let i = 0; i < 1000; i++) {
+    const int = random(0x1000000) * 256 + random(256);
+    const text = metautil.intToIp(int);
+    assert.equal(bytesToIp(ipToBytes(text)), text);
+    assert.equal(net.isIPv4(bytesToIp(ipToBytes(text))), true);
+  }
+});
+
+test('IP: bytesToIp writes IPv6 as RFC 5952 requires', () => {
+  const cases = [
+    ['0:0:0:0:0:0:0:0', '::'],
+    ['0:0:0:0:0:0:0:1', '::1'],
+    ['1:0:0:0:0:0:0:0', '1::'],
+    ['2001:0DB8:0000:0000:0000:0000:0000:0001', '2001:db8::1'],
+    ['2001:db8:0:0:1:0:0:1', '2001:db8::1:0:0:1'],
+    ['2001:db8:0:1:1:1:1:1', '2001:db8:0:1:1:1:1:1'],
+    ['2001:0:0:1:0:0:0:1', '2001:0:0:1::1'],
+    ['2001:db8:0:0:0:0:2:1', '2001:db8::2:1'],
+    ['1:0:0:2:0:0:0:3', '1:0:0:2::3'],
+    ['1:0:0:0:2:0:0:3', '1::2:0:0:3'],
+    ['1:0:0:2:0:0:3:4', '1::2:0:0:3:4'],
+    ['0:0:1:0:0:1:0:0', '::1:0:0:1:0:0'],
+    ['1:0:2:0:3:0:4:0', '1:0:2:0:3:0:4:0'],
+    ['0:1:2:3:4:5:6:7', '0:1:2:3:4:5:6:7'],
+    ['1:2:3:4:5:6:7:0', '1:2:3:4:5:6:7:0'],
+    ['1:2:3:4:5:6:0:0', '1:2:3:4:5:6::'],
+    ['0:0:2:3:4:5:6:7', '::2:3:4:5:6:7'],
+    ['1:2:3:0:0:6:7:8', '1:2:3::6:7:8'],
+    ['00AB:0C:0:0:0:0:0:0', 'ab:c::'],
+    ['FFFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF', `${'ffff:'.repeat(7)}ffff`],
+    ['64:ff9b::192.0.2.1', '64:ff9b::c000:201'],
+    ['::fffe:1.2.3.4', '::fffe:102:304'],
+    ['0:0:0:0:1:ffff:1.2.3.4', '::1:ffff:102:304'],
+    ['0:0:0:0:0:0:0:2', '::2'],
+  ];
+  for (const [text, expected] of cases) {
+    const bytes = ipToBytes(text);
+    assert.equal(bytesToIp(bytes), expected, text);
+    assert.equal(bytesToIp(Buffer.from(bytes)), expected, text);
+    assert.equal(nodeText(text), expected, text);
+    assert.equal(bytesToIp(ipToBytes(expected)), expected, text);
+  }
+});
+
+test('IP: bytesToIp writes a mapped address with a dotted tail', () => {
+  const cases = [
+    ['::ffff:1.2.3.4', '::ffff:1.2.3.4'],
+    ['::FFFF:102:304', '::ffff:1.2.3.4'],
+    ['0:0:0:0:0:ffff:102:304', '::ffff:1.2.3.4'],
+    ['0000:0000:0000:0000:0000:FFFF:7F00:0001', '::ffff:127.0.0.1'],
+    ['::ffff:0:0', '::ffff:0.0.0.0'],
+    ['0:0:0:0:0:ffff::', '::ffff:0.0.0.0'],
+    ['::ffff:ffff:ffff', '::ffff:255.255.255.255'],
+  ];
+  for (const [text, expected] of cases) {
+    const bytes = ipToBytes(text);
+    assert.equal(bytesToIp(bytes), expected, text);
+    assert.equal(nodeText(text), expected, text);
+    assert.equal(bytesToIp(bytes.subarray(12)), expected.slice(7), text);
+  }
+});
+
+test('IP: bytesToIp keeps IPv4-compatible addresses in hex', () => {
+  const cases = [
+    ['::1:2', '::1:2', '::0.1.0.2'],
+    ['::1.2.3.4', '::102:304', '::1.2.3.4'],
+    ['0:0:0:0:0:0:1:0', '::1:0', '::0.1.0.0'],
+    ['::192.0.2.1', '::c000:201', '::192.0.2.1'],
+  ];
+  for (const [text, expected, node] of cases) {
+    const bytes = ipToBytes(text);
+    assert.equal(bytesToIp(bytes), expected, text);
+    assert.equal(nodeText(text), node, text);
+    assert.equal(hex(ipToBytes(node)), hex(bytes), text);
+  }
+});
+
+test('IP: bytesToIp agrees with net.SocketAddress', () => {
+  const random = createRandom(4193);
+  let compatible = 0;
+  for (let i = 0; i < RANDOM_CASES; i++) {
+    const bytes = randomBytes(random);
+    const text = bytesToIp(bytes);
+    const node = nodeText(spell(random, bytes));
+    assert.equal(hex(ipToBytes(text)), hex(bytes), text);
+    assert.equal(text, text.toLowerCase());
+    if (!isCompatible(bytes)) {
+      assert.equal(text, node);
+      continue;
+    }
+    compatible++;
+    assert.equal(text.includes('.'), false, text);
+    assert.equal(node.includes('.'), true, node);
+    assert.equal(hex(ipToBytes(node)), hex(bytes), text);
+  }
+  assert.equal(compatible > 100, true);
+});
+
+test('IP: bytesToIp reads only bytes of the given view', () => {
+  const buffer = new Uint8Array(24);
+  buffer.set(ipToBytes('2001:db8::ffff:c000:201'), 4);
+  assert.equal(bytesToIp(buffer.subarray(4, 20)), '2001:db8::ffff:c000:201');
+  assert.equal(bytesToIp(buffer.subarray(16, 20)), '192.0.2.1');
+  const packet = Buffer.from('000102030405060708090a0b0c0d0e0f', 'hex');
+  assert.equal(bytesToIp(packet), '1:203:405:607:809:a0b:c0d:e0f');
+  assert.equal(bytesToIp(packet.subarray(0, 4)), '0.1.2.3');
+  assert.equal(hex(packet), '000102030405060708090a0b0c0d0e0f');
+});
+
+// Impress runs application code in vm contexts: instanceof fails there
+test('IP: bytesToIp accepts bytes from another realm', () => {
+  const foreign = vm.runInNewContext('new Uint8Array([192, 0, 2, 1])');
+  assert.equal(foreign instanceof Uint8Array, false);
+  assert.equal(bytesToIp(foreign), '192.0.2.1');
+  const loopback = vm.runInNewContext('new Uint8Array(16).fill(1, 15)');
+  assert.equal(bytesToIp(loopback), '::1');
+});
+
+test('IP: bytesToIp throws on anything but 4 or 16 bytes', () => {
+  const error = {
+    name: 'TypeError',
+    message: 'IP address must be a Uint8Array of 4 or 16 bytes',
+  };
+  const lengths = [0, 1, 3, 5, 8, 15, 17, 32];
+  for (const length of lengths) {
+    assert.throws(() => bytesToIp(new Uint8Array(length)), error);
+  }
+  const address = [127, 0, 0, 1];
+  const samples = [undefined, null, 0, 2130706433, '127.0.0.1', '::1'];
+  samples.push({}, address, { length: 4 }, new ArrayBuffer(4));
+  samples.push(new Uint16Array(8), new Uint32Array(1), new Int8Array(4));
+  samples.push(new Uint8ClampedArray(4), new DataView(new ArrayBuffer(4)));
+  for (const value of samples) assert.throws(() => bytesToIp(value), error);
+  assert.throws(() => bytesToIp(), error);
+  assert.throws(() => bytesToIp(ipToBytes('not an address')), error);
+});
+
+test('IP: canonical text of every spelling is the same', () => {
+  const spellings = [
+    '2001:db8::1',
+    '2001:DB8::1',
+    '2001:0db8::0001',
+    '2001:db8:0:0:0:0:0:1',
+    '2001:db8:0::0:1',
+    '2001:db8::0.0.0.1',
+    '2001:0DB8:0000:0000:0000:0000:0000:0001',
+  ];
+  for (const text of spellings) {
+    assert.equal(bytesToIp(ipToBytes(text)), '2001:db8::1', text);
+  }
+  const random = createRandom(6052);
+  for (let i = 0; i < 2000; i++) {
+    const bytes = randomBytes(random);
+    const expected = bytesToIp(bytes);
+    for (let j = 0; j < 4; j++) {
+      const text = spell(random, bytes);
+      assert.equal(bytesToIp(ipToBytes(text)), expected, text);
+    }
+  }
+});
+
+// The browser module needs Web Crypto, which is not a global in Node.js 18
+const NO_WEB_CRYPTO = typeof globalThis.crypto !== 'object';
+
+test('IP: the browser module has the same functions', async (t) => {
+  if (NO_WEB_CRYPTO) return void t.skip('Web Crypto is not available');
+  const browser = await import('../metautil.mjs');
+  const random = createRandom(9110);
+  for (let i = 0; i < 500; i++) {
+    const bytes = randomBytes(random);
+    const text = spell(random, bytes);
+    assert.equal(hex(browser.ipToBytes(text)), hex(bytes), text);
+    assert.equal(browser.bytesToIp(bytes), bytesToIp(bytes), text);
+  }
+  assert.equal(browser.ipToBytes('192.0.2.1').join('.'), '192.0.2.1');
+  assert.equal(browser.ipToBytes('fe80::1%eth0'), null);
+  assert.throws(() => browser.bytesToIp(new Uint8Array(5)), TypeError);
+});

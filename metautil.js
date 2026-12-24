@@ -13,6 +13,7 @@ module.exports = {
   ...require('./lib/error.js'),
   ...require('./lib/events.js'),
   ...require('./lib/http.js'),
+  ...require('./lib/ip.js'),
   ...require('./lib/network.js'),
   ...require('./lib/objects.js'),
   ...require('./lib/pool.js'),

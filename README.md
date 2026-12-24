@@ -47,6 +47,9 @@
   value counts as present.
 - `ipToInt` returns `NaN` unless the string is exactly four decimal octets in
   `0..255` with no leading zeros.
+- `bytesToIp` writes an IPv6 address as Node.js reports it for a socket,
+  except the deprecated IPv4-compatible range `::/96` from `::1:0` up: it is
+  `::1:2` here and `::0.1.0.2` in Node.js. `ipToBytes` reads both.
 - `Result.fail(null)` and `Result.fail(undefined)` are failures.
 - `hexToBytes` and `base64urlToBytes` return `null` for anything but the
   canonical text of a byte sequence. They never throw and never guess.
@@ -448,10 +451,34 @@ const size = loaded.map((buffer) => buffer.length).unwrap(0);
   reads the request body; default `limit` is 10MB
 - `ipToInt(ip?: string): number` — canonical IPv4, otherwise `NaN`
 - `intToIp(int: number): string`
+- `ipToBytes(ip: unknown): Uint8Array | null` — 4 bytes of an IPv4 address or
+  16 bytes of an IPv6 address, `null` for anything else. IPv4 is read as in
+  `ipToInt`. IPv6 is read as `net.isIPv6` reads it: groups of 1 to 4 hex
+  digits in any case, one `::` for at least one group, a dotted IPv4 tail. A
+  zone id is not a part of the address: strip `%eth0`, brackets, a prefix
+  length and a port before the call
+- `bytesToIp(bytes: Uint8Array): string` — dotted decimal for 4 bytes,
+  RFC 5952 text for 16 bytes: lower case, no leading zeros, the leftmost
+  longest run of two or more zero groups as `::`, a dotted tail for an
+  IPv4-mapped address. Throws `TypeError` for any other argument
 - `httpApiCall(url: string, options: ApiOptions): Promise<object>`
   - `options.method?: HttpMethod`
   - `options.headers?: object`
   - `options.body?: Body`
+
+`ipToBytes` and `bytesToIp` have no dependencies on Node.js and are a part of
+the browser module. Together they give one text for every spelling of an
+address:
+
+```js
+const canonical = (ip) => bytesToIp(ipToBytes(ip)); // throws if not an IP
+canonical('2001:0DB8:0:0:0:0:0:1'); // '2001:db8::1'
+canonical('0:0:0:0:0:FFFF:C000:201'); // '::ffff:192.0.2.1'
+
+// IPv4 client of a dual-stack socket
+const bytes = ipToBytes('::ffff:192.0.2.1');
+bytesToIp(bytes.subarray(12)); // '192.0.2.1'
+```
 
 ## Number utilities
 

@@ -139,6 +139,8 @@ different reason:
   including objects created in another realm
 - Added `hasExactKeys`: a plain object has exactly the given own enumerable
   keys, in any order
+- Added `ipToBytes` and `bytesToIp`: strict IPv4 and IPv6 text to bytes and
+  bytes to canonical RFC 5952 text, also in the browser module
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 
