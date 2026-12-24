@@ -3,6 +3,7 @@
     "error.js",
     "strings.js",
     "keys.js",
+    "bytes.js",
     "array.js",
     "bounded.js",
     "numbers.js",

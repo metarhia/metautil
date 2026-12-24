@@ -48,6 +48,10 @@
 - `ipToInt` returns `NaN` unless the string is exactly four decimal octets in
   `0..255` with no leading zeros.
 - `Result.fail(null)` and `Result.fail(undefined)` are failures.
+- `hexToBytes` and `base64urlToBytes` return `null` for anything but the
+  canonical text of a byte sequence. They never throw and never guess.
+- `toBytes` returns a view, not a copy: writes through the result change the
+  source data. `concatBytes` always copies.
 
 ## Async utilities
 
@@ -265,6 +269,72 @@ try {
   console.log(err);
 }
 ```
+
+## Bytes utilities
+
+The codecs are strict and canonical: a byte sequence has exactly one text.
+Decoders return `null` for malformed input instead of throwing.
+
+- `bytesToHex(bytes: Uint8Array): string` — lowercase, two digits per byte
+- `hexToBytes(hex: string): Uint8Array | null` — `null` unless `hex` is a
+  string of even length made of `0-9a-f` only (uppercase is refused)
+- `bytesToBase64url(bytes: Uint8Array): string` — RFC 4648 §5 alphabet, no
+  padding
+- `base64urlToBytes(text: string): Uint8Array | null` — `null` unless `text`
+  is a string of `A-Za-z0-9_-` only (no `=`, `+`, `/` or whitespace), its
+  length is not `4n + 1` and the unused bits of the last character are zero
+- `concatBytes(...parts: Uint8Array[]): Uint8Array` — always a new array,
+  empty for no parts; throws `TypeError` unless every part is a `Uint8Array`
+- `toBytes(data: unknown): Uint8Array | null` — a `Uint8Array` as is, a
+  zero-copy view of any other typed array, `DataView`, `ArrayBuffer` or
+  `SharedArrayBuffer`, `null` for anything else (string, `Blob`, plain array)
+
+Encoders and `concatBytes` throw `TypeError` unless the argument is a
+`Uint8Array` (a `Buffer` or an array from another realm qualifies), so an
+`ArrayBuffer`, a `Uint16Array` or a plain array is never read as wrong bytes.
+
+```js
+const bytes = hexToBytes('00ff10'); // Uint8Array [0, 255, 16]
+bytesToHex(bytes); // '00ff10'
+hexToBytes('00FF10'); // null
+hexToBytes('0'); // null
+
+const text = bytesToBase64url(Uint8Array.of(251, 255)); // '-_8'
+base64urlToBytes(text); // Uint8Array [251, 255]
+base64urlToBytes('-_8='); // null: padding
+base64urlToBytes('-_9'); // null: the same bytes as '-_8'
+
+const head = Uint8Array.of(1, 2);
+concatBytes(head, Uint8Array.of(3)); // Uint8Array [1, 2, 3]
+concatBytes(head) === head; // false: a copy
+
+const digest = await crypto.subtle.digest('SHA-256', head); // ArrayBuffer
+bytesToHex(toBytes(digest)); // 'a12871fe...'
+toBytes('text'); // null
+```
+
+A decoder reports a failure the same way as `jsonParse`, so the caller picks
+the policy: a predicate is `hexToBytes(text) !== null`, and a parser that
+throws is a short wrapper.
+
+```js
+const parseKey = (text) => {
+  const bytes = base64urlToBytes(text);
+  if (bytes === null) throw new TypeError('Invalid base64url');
+  return bytes;
+};
+```
+
+The hex and base64url codecs use what the platform has: the `toBase64`,
+`fromBase64`, `toHex` and `fromHex` methods of `Uint8Array`, or `Buffer` in
+Node.js. Without them the same results come from JavaScript, in older browsers
+for example. The choice is made once, when the module is loaded.
+
+`toBytes` never copies: the result shares memory with `data`. It never throws
+and returns `null` for a detached buffer. Like the other functions it reads
+the internal type of a value, not `instanceof`, so data created in a `vm`
+context or another frame is accepted and an object that fakes
+`Symbol.toStringTag` or borrows a prototype is not.
 
 ## Crypto utilities
 

@@ -127,6 +127,15 @@ different reason:
 - Added `anySignal`: combine optional abort signals, returning `undefined`
   for none and the signal itself for one; falls back to `AbortController`
   on runtimes without `AbortSignal.any`
+- Added `bytesToHex` and `hexToBytes`: strict lowercase hex codec for
+  `Uint8Array`, the decoder returns `null` for malformed text
+- Added `bytesToBase64url` and `base64urlToBytes`: unpadded base64url codec
+  for `Uint8Array`, the decoder accepts only the canonical text, else `null`.
+  Both codecs use the methods of `Uint8Array` or `Buffer` where they exist
+- Added `concatBytes`: joins `Uint8Array` parts into a new array and throws
+  `TypeError` for any other part
+- Added `toBytes`: zero-copy `Uint8Array` over a typed array, `DataView`,
+  `ArrayBuffer` or `SharedArrayBuffer` of any realm, `null` for other values
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 
