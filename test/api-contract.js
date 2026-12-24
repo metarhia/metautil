@@ -100,6 +100,7 @@ const EXPORTS = [
   'receiveBody',
   'remember',
   'replace',
+  'resolveRange',
   'sample',
   'serializeArguments',
   'serializeHash',

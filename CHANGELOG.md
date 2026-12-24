@@ -151,6 +151,10 @@ different reason:
   live objects such as timers and signals as they are. It is for data: objects
   under symbol keys and in non-enumerable properties are not frozen, accessors
   may be called
+- Added `resolveRange`: applies the result of `parseRange` to a resource
+  size and returns inclusive byte positions, or `null` when none is selected
+- `parseRange` returns `{}` for a unit other than `bytes`, for several ranges
+  and for bounds that are not decimal
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 

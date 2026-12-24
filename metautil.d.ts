@@ -169,6 +169,16 @@ export function parseParams(params: string): Cookies;
 export function parseCookies(cookie: string): Headers;
 export function parseRange(range: string): StreamRange;
 
+export interface ResolvedRange {
+  start: number;
+  end: number;
+}
+
+export function resolveRange(
+  range: StreamRange,
+  size: number,
+): ResolvedRange | null;
+
 // Submodule: network
 
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
