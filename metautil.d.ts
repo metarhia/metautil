@@ -16,6 +16,28 @@ export function timeoutify<T>(
   msec: number,
 ): Promise<T>;
 
+export type Truthy<T> = Exclude<T, false | 0 | 0n | '' | null | undefined>;
+
+export interface UntilOptions {
+  interval?: number;
+  signal?: AbortSignal;
+}
+
+export function until<T>(
+  probe: () => T | PromiseLike<T>,
+  msec: number,
+  options?: UntilOptions,
+): Promise<Truthy<Awaited<T>>>;
+
+export function untilAborted<T>(
+  task: T | PromiseLike<T>,
+  signal?: AbortSignal | null,
+): Promise<Awaited<T>>;
+
+export function anySignal(
+  ...signals: Array<AbortSignal | null | undefined>
+): AbortSignal | undefined;
+
 export interface LimitControl<Args extends unknown[] = unknown[]> {
   fn: (...args: Args) => void;
   cancel: () => void;

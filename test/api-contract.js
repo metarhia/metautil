@@ -30,6 +30,7 @@ const EXPORTS = [
   'TokenBucket',
   'Trie',
   'UnrolledList',
+  'anySignal',
   'between',
   'bytesToSize',
   'chunksOf',
@@ -107,6 +108,8 @@ const EXPORTS = [
   'trimOldest',
   'uncons',
   'unflatObject',
+  'until',
+  'untilAborted',
   'validatePassword',
   'validateToken',
 ];

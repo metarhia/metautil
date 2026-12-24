@@ -16,7 +16,8 @@
 - `Semaphore.take(signal?)` returns `null` for immediate admission.
   `enter` keeps its promise contract. `run` starts work synchronously when
   a slot is free. Both `Semaphore` and `Pool` support `cancelPending(reason?)`.
-- `delay` and `timeout` reject with `signal.reason` on cancellation.
+- `delay` and `timeout` reject with `signal.reason` on cancellation. They
+  start no timer when the signal is not an `AbortSignal`.
   `debounce` and `throttle` preserve calls scheduled by their own callbacks.
 - `Pool.run(fn, signal?)` and `Semaphore.run(fn, signal?)` release resources
   after synchronous or asynchronous work. The signal also works with manual
@@ -119,6 +120,13 @@ different reason:
   for each evicted entry
 - Added `isIntegerInRange`: check that a value is a safe integer within
   inclusive bounds, from `0` by default
+- Added `until`: poll a sync or async probe until it is truthy or a deadline
+  passes, with a configurable interval and `AbortSignal` support
+- Added `untilAborted`: settle like a promise or reject with `signal.reason`
+  as soon as an optional `AbortSignal` aborts, without leaking the listener
+- Added `anySignal`: combine optional abort signals, returning `undefined`
+  for none and the signal itself for one; falls back to `AbortController`
+  on runtimes without `AbortSignal.any`
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 
