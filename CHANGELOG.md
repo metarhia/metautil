@@ -109,6 +109,8 @@ different reason:
 - Added `KeyedSemaphore`: a `Semaphore` per key, created on first use and
   forgotten when the key has no holders, with default options for all keys
   and optional options per key
+- Added `TokenBucket`: a rate limiter with a burst capacity, weighted
+  `take(cost, now)` and an injectable clock, without timers
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 

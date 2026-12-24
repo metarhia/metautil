@@ -7,6 +7,7 @@ import {
   Semaphore,
   throttle,
   timeoutify,
+  TokenBucket,
   UnrolledList,
 } from '..';
 
@@ -41,6 +42,13 @@ const shared: Promise<number> = queues.run('unit', () => 1, undefined, perKey);
 const inForce: number | undefined = queues.get('unit')?.concurrency;
 // @ts-expect-error the options of a key need a concurrency
 queues.take('unit', ac.signal, { size: 5 });
+const bucket = new TokenBucket({ rate: 10, capacity: 20 });
+const allowed: boolean = bucket.take() && bucket.take(2, Date.now());
+const available: number = bucket.tokens;
+// @ts-expect-error the rate is required
+new TokenBucket({ capacity: 20 });
+// @ts-expect-error the level changes only through take
+bucket.tokens = 20;
 // @ts-expect-error only leases may be released
 pool.release(resource);
 

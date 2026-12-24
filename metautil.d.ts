@@ -283,6 +283,20 @@ export class KeyedSemaphore<K = unknown> {
   ): Promise<Awaited<R>>;
 }
 
+// Submodule: token bucket
+
+export interface TokenBucketOptions {
+  rate: number;
+  capacity?: number;
+  now?: number;
+}
+
+export class TokenBucket {
+  constructor(options: TokenBucketOptions);
+  readonly tokens: number;
+  take(cost?: number, now?: number): boolean;
+}
+
 // Submodule: strings
 
 export function replace(str: string, substr: string, newstr: string): string;

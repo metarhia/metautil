@@ -1199,6 +1199,49 @@ task does not start even when its slot is released in the same turn. A call
 refused for an idle key, such as one with an already aborted signal, does
 not start tracking it.
 
+## Class `TokenBucket`
+
+A rate limiter that only counts: no timers and no promises. The bucket
+starts full, refills at `rate` tokens per second up to `capacity` and each
+`take` either removes its cost or refuses.
+
+Limit events per second with a burst:
+
+```js
+const signals = new TokenBucket({ rate: 100, capacity: 200 });
+if (!signals.take()) throw new Error('Too many requests');
+```
+
+Limit a bitrate by spending one token per byte:
+
+```js
+const relay = new TokenBucket({ rate: bitrate / 8 });
+if (relay.take(packet.length)) socket.send(packet);
+else dropped += packet.length;
+```
+
+- `constructor({ rate, capacity, now = Date.now() })`: `rate` and `capacity`
+  are positive finite numbers and can be fractional. `capacity` defaults to
+  `rate`, but not less than `1`. It must be at least the largest cost, or
+  `take` never grants that cost. `now` is the starting time in milliseconds.
+  Invalid options throw a `TypeError`.
+- `take(cost = 1, now = Date.now()): boolean` adds the tokens earned since
+  the previous call, then removes `cost` tokens and returns `true`. When
+  fewer are available it returns `false` and removes nothing. A cost above
+  `capacity` always returns `false`, a cost of `0` always returns `true`.
+  A negative or non-finite `cost` and a non-finite `now` throw a `TypeError`.
+- `tokens: number` is the amount available as of the last `take`, from `0` to
+  `capacity`. It does not read the clock.
+
+Pass `now` from the same millisecond clock to the constructor and every
+`take` to control time, for example in tests. When `now` is earlier than the
+latest time seen, nothing is added and the latest time stays the reference,
+so timestamps that arrive out of order do not earn the same interval twice.
+When it is more than a minute earlier, the clock was set back: nothing is
+added and refill continues from the new time. With integer rates, costs and
+timestamps the count is exact: taking one token every 100 ms at `rate: 10`
+never fails.
+
 ## Strings utilities
 
 - `replace(str: string, substr: string, newstr: string): string`

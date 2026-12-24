@@ -27,6 +27,7 @@ const EXPORTS = [
   'Semaphore',
   'Stack',
   'Struct',
+  'TokenBucket',
   'Trie',
   'UnrolledList',
   'between',
