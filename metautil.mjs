@@ -145,6 +145,18 @@ const projection = (source, fields) => {
   return result;
 };
 
+// The list must be partitioned: every item that is before comes first
+const partitionPoint = (list, isBefore) => {
+  let low = 0;
+  let high = list.length;
+  while (low < high) {
+    const middle = low + ((high - low) >>> 1);
+    if (isBefore(list[middle])) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+};
+
 // timers.js
 
 // Larger delays overflow the signed 32-bit timer range in Node and browsers.
@@ -3395,6 +3407,7 @@ export {
   sample,
   shuffle,
   projection,
+  partitionPoint,
   toBool,
   timeout,
   delay,

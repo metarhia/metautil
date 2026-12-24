@@ -111,6 +111,8 @@ different reason:
   and optional options per key
 - Added `TokenBucket`: a rate limiter with a burst capacity, weighted
   `take(cost, now)` and an injectable clock, without timers
+- Added `partitionPoint`: binary search for the boundary of a partitioned
+  (sorted) array-like
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 

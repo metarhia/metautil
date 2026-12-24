@@ -1075,6 +1075,27 @@ const player = { name: 'Marcus', score: 1500, socket };
 const playerState = projection(player, ['name', 'score']);
 ```
 
+### `partitionPoint<T>(list: ArrayLike<T>, isBefore: (item: T) => unknown): number`
+
+Binary search in a partitioned list: every item for which `isBefore` is
+truthy comes before every item for which it is falsy, as in a sorted array.
+Returns the index of the first item that is not before: `list.length` when
+all items are before and `0` for an empty list. Calls `isBefore` O(log n)
+times and works on arrays, typed arrays and other array-likes. The partition
+is not checked: the result for an unpartitioned list is unspecified.
+
+```js
+const sorted = [1, 3, 3, 7];
+const lower = partitionPoint(sorted, (item) => item < 3); // 1
+const upper = partitionPoint(sorted, (item) => item <= 3); // 3
+const found = lower < sorted.length && sorted[lower] === 3; // true
+const index = partitionPoint(sorted, (item) => item <= 5); // 3
+sorted.splice(index, 0, 5); // [1, 3, 3, 5, 7], still sorted
+```
+
+A `lowerBound(list, test)` that returns the first index where `test` holds
+is `partitionPoint(list, (item) => !test(item))`.
+
 ## Class `Semaphore`
 
 Limit the number of concurrent operations with `run(fn, signal?)`. It

@@ -78,6 +78,7 @@ const EXPORTS = [
   'parseParams',
   'parsePath',
   'parseRange',
+  'partitionPoint',
   'projection',
   'protect',
   'random',

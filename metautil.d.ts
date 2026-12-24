@@ -230,6 +230,10 @@ export function projection<T extends object, K extends string>(
   source: T,
   fields: readonly K[],
 ): Pick<T, K & keyof T>;
+export function partitionPoint<T>(
+  list: ArrayLike<T>,
+  isBefore: (item: T) => unknown,
+): number;
 
 // Submodule: semaphore
 

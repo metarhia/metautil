@@ -3,6 +3,7 @@ import {
   Emitter,
   KeyedSemaphore,
   List,
+  partitionPoint,
   Pool,
   Semaphore,
   throttle,
@@ -79,6 +80,11 @@ const list = List.of(...values);
 const total: number = list.reduce((acc, n) => acc + n);
 const smallest: number | undefined = list.min();
 
+const sorted = [1, 3, 3, 7];
+const lower: number = partitionPoint(sorted, (item) => item < 3);
+const bytes = new Uint8Array([1, 2, 3]);
+const upper: number = partitionPoint(bytes, (byte) => byte <= 2);
+
 // @ts-expect-error the payload is required
 ee.emit('name');
 // @ts-expect-error the wrapper keeps the original argument types
@@ -102,3 +108,5 @@ inferred.take(
   },
   5,
 );
+// @ts-expect-error the predicate receives a list item
+partitionPoint(sorted, (item: string) => item < 'a');
