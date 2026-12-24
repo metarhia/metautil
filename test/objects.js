@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
+const vm = require('node:vm');
 
 const metatests = require('metatests');
 const metautil = require('..');
@@ -386,4 +387,168 @@ test('getSignature: ignore function bodies and unsupported patterns', () => {
   for (const fn of handlers) {
     assert.deepStrictEqual(metautil.getSignature(fn), []);
   }
+});
+
+test('isPlainObject: object literals and null prototype objects', () => {
+  assert.strictEqual(metautil.isPlainObject({}), true);
+  assert.strictEqual(metautil.isPlainObject({ a: { b: 1 } }), true);
+  assert.strictEqual(metautil.isPlainObject(Object.create(null)), true);
+  const created = Object.create(Object.prototype);
+  assert.strictEqual(metautil.isPlainObject(created), true);
+  assert.strictEqual(metautil.isPlainObject(JSON.parse('{"a":1}')), true);
+  const special = JSON.parse('{"__proto__":1,"constructor":2}');
+  assert.strictEqual(metautil.isPlainObject(special), true);
+  assert.strictEqual(metautil.isPlainObject(Object.freeze({ a: 1 })), true);
+});
+
+test('isPlainObject: refuse other values', () => {
+  class Example {}
+  const values = [
+    null,
+    undefined,
+    true,
+    0,
+    1n,
+    'text',
+    Symbol('s'),
+    () => {},
+    function named() {},
+    Example,
+    [],
+    [{}],
+    new Example(),
+    new Date(),
+    new Map(),
+    new Set(),
+    new WeakMap(),
+    /x/,
+    new Error('e'),
+    Promise.resolve(),
+    Buffer.from('a'),
+    new Uint8Array(1),
+    new ArrayBuffer(1),
+    new String('boxed'),
+    new Number(1),
+    Object.create({}),
+    Object.create(Object.create(null)),
+    globalThis,
+  ];
+  for (const value of values) {
+    assert.strictEqual(metautil.isPlainObject(value), false);
+  }
+});
+
+test('isPlainObject: stricter than isHashObject', () => {
+  class Example {}
+  const values = [new Date(), new Map(), new Example(), Object.create({})];
+  for (const value of values) {
+    assert.strictEqual(metautil.isHashObject(value), true);
+    assert.strictEqual(metautil.isPlainObject(value), false);
+  }
+});
+
+test('isPlainObject: objects of another realm', () => {
+  const context = vm.createContext({});
+  const run = (source) => vm.runInContext(source, context);
+  const literal = run('({ a: 1 })');
+  assert.notStrictEqual(Object.getPrototypeOf(literal), Object.prototype);
+  assert.strictEqual(metautil.isPlainObject(literal), true);
+  assert.strictEqual(metautil.isPlainObject(run('Object.create(null)')), true);
+  assert.strictEqual(metautil.isPlainObject(run('new Object()')), true);
+  const parsed = run(`JSON.parse('{"a":{"b":1}}')`);
+  assert.strictEqual(metautil.isPlainObject(parsed), true);
+  assert.strictEqual(metautil.isPlainObject(parsed.a), true);
+  assert.strictEqual(metautil.isPlainObject(run('Object.prototype')), true);
+  const fresh = vm.runInNewContext('({})');
+  assert.strictEqual(metautil.isPlainObject(fresh), true);
+  const sources = [
+    '[]',
+    '[{}]',
+    'new Date()',
+    'new Map()',
+    'new (class Example {})()',
+    'Object.create({})',
+    '(() => {})',
+    'new Uint8Array(1)',
+    'Object.setPrototypeOf([], Object.prototype)',
+    'Object.setPrototypeOf([], null)',
+  ];
+  for (const source of sources) {
+    assert.strictEqual(metautil.isPlainObject(run(source)), false, source);
+  }
+});
+
+test('isPlainObject: refuse forged prototypes', () => {
+  const ForeignObject = vm.runInNewContext('Object');
+  const constructors = [
+    Object,
+    ForeignObject,
+    function Object() {},
+    class Object {},
+    Object.bind(null),
+    new Proxy(Object, {}),
+    'function Object() { [native code] }',
+    { name: 'Object' },
+    Function,
+    undefined,
+  ];
+  for (const constructor of constructors) {
+    const prototype = Object.create(null);
+    prototype.constructor = constructor;
+    const value = Object.create(prototype);
+    assert.strictEqual(metautil.isPlainObject(value), false);
+  }
+  const renamed = () => {};
+  Object.defineProperty(renamed, 'name', { value: 'Object' });
+  renamed.toString = () => Function.prototype.toString.call(Object);
+  const prototype = Object.create(null, { constructor: { value: renamed } });
+  assert.strictEqual(metautil.isPlainObject(Object.create(prototype)), false);
+  const inherited = Object.create(Object.prototype);
+  assert.strictEqual(inherited.constructor, Object);
+  assert.strictEqual(metautil.isPlainObject(Object.create(inherited)), false);
+  let calls = 0;
+  const getter = {
+    get() {
+      calls++;
+      return Object;
+    },
+  };
+  const accessor = Object.create(null, { constructor: getter });
+  assert.strictEqual(metautil.isPlainObject(Object.create(accessor)), false);
+  assert.strictEqual(calls, 0);
+});
+
+test('isPlainObject: a realm with a replaced constructor fails closed', () => {
+  const source = `
+    Object.prototype.constructor = function Object() {};
+    ({ a: 1 })
+  `;
+  assert.strictEqual(metautil.isPlainObject(vm.runInNewContext(source)), false);
+});
+
+test('isPlainObject: only arrays are refused despite a plain prototype', () => {
+  const bare = Object.setPrototypeOf([], null);
+  assert.strictEqual(metautil.isPlainObject(bare), false);
+  const plain = Object.setPrototypeOf([], Object.prototype);
+  assert.strictEqual(metautil.isPlainObject(plain), false);
+  const date = Object.setPrototypeOf(new Date(), Object.prototype);
+  assert.strictEqual(metautil.isPlainObject(date), true);
+  assert.strictEqual(metautil.isPlainObject(Math), true);
+});
+
+test('isPlainObject: a proxy is judged by its traps', () => {
+  assert.strictEqual(metautil.isPlainObject(new Proxy({}, {})), true);
+  assert.strictEqual(metautil.isPlainObject(new Proxy([], {})), false);
+  assert.strictEqual(metautil.isPlainObject(new Proxy(new Date(), {})), false);
+  const error = new Error('Trap failed');
+  const handler = {
+    getPrototypeOf() {
+      throw error;
+    },
+  };
+  const failing = new Proxy({}, handler);
+  assert.throws(() => metautil.isPlainObject(failing), error);
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  assert.throws(() => metautil.isPlainObject(proxy), TypeError);
 });

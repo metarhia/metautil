@@ -135,6 +135,8 @@ different reason:
   `TypeError` for any other part
 - Added `toBytes`: zero-copy `Uint8Array` over a typed array, `DataView`,
   `ArrayBuffer` or `SharedArrayBuffer` of any realm, `null` for other values
+- Added `isPlainObject`: objects with a `null` or `Object.prototype` prototype,
+  including objects created in another realm
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 

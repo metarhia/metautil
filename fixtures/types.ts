@@ -9,6 +9,7 @@ import {
   Emitter,
   hexToBytes,
   isIntegerInRange,
+  isPlainObject,
   KeyedSemaphore,
   List,
   partitionPoint,
@@ -204,3 +205,11 @@ remember(cache, 'c', 3);
 trimOldest(cache, 10, (key: number) => void key);
 // @ts-expect-error the bounds are numbers
 isIntegerInRange(input, '1');
+
+const parsed: unknown = JSON.parse('{"count":1}');
+if (isPlainObject(parsed)) {
+  const field: unknown = parsed.count;
+  void field;
+}
+// @ts-expect-error fields of unknown input are not readable before the check
+void parsed.count;

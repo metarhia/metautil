@@ -488,6 +488,12 @@ isIntegerInRange(5, -Infinity); // true: any safe integer
 - `jsonParse(data?: Buffer | string | null): unknown` — safe parse; returns
   `null` on error or nullish input
 - `isHashObject(o: string | number | boolean | object): boolean`
+- `isPlainObject(value: unknown): value is Record<string, unknown>` — `true`
+  for a non-array object whose prototype is `null` or `Object.prototype`,
+  also the `Object.prototype` of another realm (`node:vm` context, iframe).
+  `isHashObject` accepts any non-array object, so a `Date`, a `Map` and class
+  instances pass it and fail `isPlainObject`. Only the prototype is examined.
+  A `Proxy` answers through its traps, and an error they throw propagates.
 - `flatObject(source: Dictionary, fields?: Strings): Dictionary`
 - `unflatObject(source: Dictionary, fields: Strings): Dictionary`
 - `getSignature(method: Function): Strings`
