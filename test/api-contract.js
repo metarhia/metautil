@@ -74,6 +74,7 @@ const EXPORTS = [
   'isHashObject',
   'isInstanceOf',
   'isIntegerInRange',
+  'isLoopback',
   'isPlainObject',
   'jsonParse',
   'makePrivate',

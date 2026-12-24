@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 const metautil = require('..');
 
-const { ipToBytes, bytesToIp } = metautil;
+const { ipToBytes, bytesToIp, isLoopback } = metautil;
 
 const RANDOM_CASES = 8000;
 const HEX_DIGITS = '0123456789abcdefABCDEF';
@@ -559,4 +559,290 @@ test('IP: the browser module has the same functions', async (t) => {
   assert.equal(browser.ipToBytes('192.0.2.1').join('.'), '192.0.2.1');
   assert.equal(browser.ipToBytes('fe80::1%eth0'), null);
   assert.throws(() => browser.bytesToIp(new Uint8Array(5)), TypeError);
+  const hosts = ['localhost', '[::1]', '::ffff:127.0.0.1%lo', '127.1', '::'];
+  for (const host of hosts) {
+    assert.equal(browser.isLoopback(host), isLoopback(host), host);
+  }
+});
+
+test('IP: isLoopback tells only the listed names and ranges', () => {
+  const yes = [
+    'localhost',
+    'LOCALHOST',
+    'app.localhost',
+    '127.0.0.1',
+    '127.255.255.254',
+    '[::1]',
+    '::1',
+    '0:0:0:0:0:0:0:1',
+    '::ffff:127.0.0.1',
+    '::ffff:7f00:1',
+    '[::FFFF:127.9.9.9]',
+  ];
+  const no = [
+    '',
+    'example.com',
+    'localhost.example.com',
+    'notlocalhost',
+    'localhost.',
+    '128.0.0.1',
+    '10.0.0.1',
+    '127.0.0',
+    '127.0.0.1.5',
+    '127.0.0.256',
+    '127.00.0.1',
+    '::2',
+    '::',
+    '::ffff:128.0.0.1',
+    '::ffff:10.0.0.1',
+    '1::1',
+    ':::1',
+    '1:2:3:4:5:6:7:8:9',
+    null,
+    undefined,
+    42,
+  ];
+  for (const host of yes) assert.equal(isLoopback(host), true, `${host}`);
+  for (const host of no) assert.equal(isLoopback(host), false, `${host}`);
+});
+
+test('IP: isLoopback reads every spelling of a loopback address', () => {
+  const addresses = [
+    '::1',
+    '0::1',
+    '::0:1',
+    '0:0::1',
+    '::0001',
+    '0:0:0:0:0:0:0:1',
+    '0000:0000:0000:0000:0000:0000:0000:0001',
+    '::0.0.0.1',
+    '::ffff:127.0.0.1',
+    '::FFFF:127.0.0.1',
+    '::ffff:7F00:1',
+    '::ffff:7fff:ffff',
+    '::ffff:127.255.255.255',
+    '0:0:0:0:0:ffff:127.0.0.1',
+    '0:0:0:0:0:FFFF:7f00:0001',
+    '0000::0:ffff:7f12:3456',
+  ];
+  for (const address of addresses) {
+    assert.equal(isLoopback(address), true, address);
+    assert.equal(isLoopback(address.toUpperCase()), true, address);
+    assert.equal(isLoopback(`[${address}]`), true, address);
+    assert.equal(isLoopback(`${address}%lo`), true, address);
+    assert.equal(isLoopback(`[${address}%lo0]`), true, address);
+    assert.equal(net.isIPv6(`${address}%lo`), true, address);
+  }
+  const ipv4 = ['127.0.0.0', '127.0.0.1', '127.1.2.3', '127.255.255.255'];
+  for (const address of ipv4) assert.equal(isLoopback(address), true);
+});
+
+test('IP: isLoopback is false for the nearest addresses', () => {
+  const addresses = [
+    '0.0.0.0',
+    '126.255.255.255',
+    '128.0.0.0',
+    '1.0.0.127',
+    '192.168.0.1',
+    '255.255.255.255',
+    '127.1',
+    '127',
+    '2130706433',
+    '0x7f.0.0.1',
+    '0177.0.0.1',
+    '127.0.0.01',
+    '::',
+    '::0',
+    '::2',
+    '::1:0',
+    '1::',
+    '1::1',
+    '::1:1',
+    '::127.0.0.1',
+    '::7f00:1',
+    '::fffe:127.0.0.1',
+    '::ffff:126.255.255.255',
+    '::ffff:128.0.0.0',
+    '::ffff:0.0.0.1',
+    '::ffff:0:1',
+    '::1:ffff:127.0.0.1',
+    '1::ffff:127.0.0.1',
+    '64:ff9b::127.0.0.1',
+    '2002:7f00:1::',
+    'fe80::1',
+    'ff02::1',
+  ];
+  for (const address of addresses) {
+    assert.equal(isLoopback(address), false, address);
+    assert.equal(isLoopback(`[${address}]`), false, address);
+  }
+});
+
+test('IP: isLoopback takes brackets only around IPv6', () => {
+  const samples = [
+    '[localhost]',
+    '[app.localhost]',
+    '[127.0.0.1]',
+    '[]',
+    '[',
+    ']',
+    '[::1',
+    '::1]',
+    '[[::1]]',
+    '[::1]]',
+    '[::1]:80',
+    '[::1]%lo',
+    ' [::1]',
+    '[::1] ',
+    '[ ::1]',
+    '[::1 ]',
+    '(::1)',
+    '<::1>',
+  ];
+  for (const host of samples) assert.equal(isLoopback(host), false, host);
+  assert.equal(isLoopback('[::1%lo]'), true);
+});
+
+test('IP: isLoopback reads a zone id', () => {
+  const zones = ['lo', 'lo0', '1', 'eth0.1', 'en-0', 'a:b', 'Loopback', '25lo'];
+  for (const zone of zones) {
+    const host = `::1%${zone}`;
+    assert.equal(net.isIPv6(host), true, host);
+    assert.equal(isLoopback(host), true, host);
+    assert.equal(isLoopback(`::ffff:127.0.0.1%${zone}`), true, host);
+    assert.equal(isLoopback(`::2%${zone}`), false, host);
+  }
+  // Names that Linux allows for an interface and net.isIPv6 refuses
+  for (const zone of ['a_b', '~', 'wlan@1', '\u00e9', 'lo#']) {
+    assert.equal(isLoopback(`::1%${zone}`), true, zone);
+    assert.equal(isLoopback(`::2%${zone}`), false, zone);
+  }
+  const wrong = ['', '%', 'lo%x', 'a b', ' ', 'lo ', 'lo\n', '/', 'lo]', '['];
+  wrong.push('lo/64', '%lo', 'lo\u00a0');
+  for (const zone of wrong) {
+    const host = `::1%${zone}`;
+    assert.equal(net.isIPv6(host), false, JSON.stringify(host));
+    assert.equal(isLoopback(host), false, JSON.stringify(host));
+  }
+  assert.equal(isLoopback('127.0.0.1%lo'), false);
+  assert.equal(isLoopback('localhost%lo'), false);
+  assert.equal(isLoopback('%lo'), false);
+  assert.equal(isLoopback('%'), false);
+});
+
+test('IP: isLoopback accepts only host names under localhost', () => {
+  const yes = [
+    'localhost',
+    'Localhost',
+    'LocalHost',
+    'a.localhost',
+    'A.B.LOCALHOST',
+    'my-app.localhost',
+    'my_app.localhost',
+    '1.localhost',
+    'xn--80ak6aa92e.localhost',
+    'localhost.localhost',
+    'www.example.com.localhost',
+  ];
+  const no = [
+    'localhost.',
+    'app.localhost.',
+    '.localhost',
+    '..localhost',
+    'a..localhost',
+    'localhost.localdomain',
+    'localhost.example.com',
+    'localhostx',
+    'xlocalhost',
+    'local-host',
+    'localhos',
+    'localhost:80',
+    'app.localhost:8000',
+    'localhost/',
+    'http://localhost',
+    'example.com/.localhost',
+    'example.com#.localhost',
+    'example.com?.localhost',
+    'example.com\\.localhost',
+    'example.com:80.localhost',
+    'user@app.localhost',
+    'a b.localhost',
+    ' localhost',
+    'localhost ',
+    'localhost\n',
+    '\tlocalhost',
+    'local host',
+    'loc\u0430lhost',
+    'localho\u017ft',
+    '\uff4cocalhost',
+    'app\u3002localhost',
+    '\u00e9.localhost',
+    '*.localhost',
+  ];
+  for (const host of yes) assert.equal(isLoopback(host), true, host);
+  for (const host of no) {
+    assert.equal(isLoopback(host), false, JSON.stringify(host));
+  }
+  const long = `${'a.'.repeat(50000)}localhost`;
+  assert.equal(isLoopback(long), true);
+  assert.equal(isLoopback(`${long}.`), false);
+  assert.equal(isLoopback('a'.repeat(100000)), false);
+});
+
+test('IP: isLoopback agrees with net.BlockList', () => {
+  const loopback = new net.BlockList();
+  loopback.addSubnet('127.0.0.0', 8, 'ipv4');
+  loopback.addAddress('::1', 'ipv6');
+  loopback.addSubnet('::ffff:127.0.0.0', 104, 'ipv6');
+  const random = createRandom(1122);
+  const first = [126, 127, 128];
+  let found = 0;
+  for (let i = 0; i < 1500; i++) {
+    const kind = random(4);
+    const bytes = kind === 0 ? new Uint8Array(16) : randomBytes(random);
+    if (kind === 0) bytes[15] = random(3);
+    if (kind === 1) bytes[12] = first[random(3)];
+    const text = spell(random, bytes);
+    const expected = loopback.check(text, 'ipv6');
+    assert.equal(isLoopback(text), expected, text);
+    assert.equal(isLoopback(`[${text}]`), expected, text);
+    assert.equal(isLoopback(bytesToIp(bytes)), expected, text);
+    const ipv4 = bytesToIp(bytes.subarray(12));
+    assert.equal(isLoopback(ipv4), loopback.check(ipv4, 'ipv4'), ipv4);
+    if (expected) found++;
+  }
+  assert.equal(found > 50, true);
+});
+
+test('IP: isLoopback returns false for non-strings', () => {
+  const address = [127, 0, 0, 1];
+  const text = { toString: () => 'localhost' };
+  const samples = [undefined, null, 0, 1, 127, 2130706433, 1n, true, NaN];
+  samples.push({}, [], address, text, new String('localhost'), () => '::1');
+  samples.push(Symbol('localhost'), ipToBytes('127.0.0.1'), ipToBytes('::1'));
+  samples.push(Buffer.from('localhost'), new URL('http://localhost/'));
+  for (const value of samples) assert.equal(isLoopback(value), false);
+  assert.equal(isLoopback(), false);
+});
+
+test('IP: isLoopback reads host names of parsed URLs', () => {
+  const cases = [
+    ['http://localhost:8000/api', true],
+    ['http://APP.LocalHost/', true],
+    ['ws://127.0.0.1:8001/', true],
+    ['ws://127.1/', true],
+    ['https://[::1]:8443/', true],
+    ['https://[0:0:0:0:0:0:0:1]/', true],
+    ['http://[::ffff:127.0.0.1]/', true],
+    ['http://localhost./', false],
+    ['http://example.com/.localhost', false],
+    ['http://localhost.example.com/', false],
+    ['http://localhost@example.com/', false],
+    ['http://0.0.0.0/', false],
+    ['http://[::]/', false],
+    ['https://192.168.1.1/', false],
+  ];
+  for (const [url, expected] of cases) {
+    assert.equal(isLoopback(new URL(url).hostname), expected, url);
+  }
 });

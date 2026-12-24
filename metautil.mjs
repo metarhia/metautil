@@ -1625,6 +1625,7 @@ const IPV6_BYTES = 16;
 const IPV6_GROUPS = 8;
 const IPV4_TAIL = IPV6_BYTES - IPV4_BYTES;
 const MAPPED_ZEROS = 10;
+const LOOPBACK_NET = 127;
 const GROUP_DIGITS = 4;
 const CHAR_DOT = 46;
 const CHAR_ZERO = 48;
@@ -1633,6 +1634,8 @@ const CHAR_COLON = 58;
 const CHAR_LOWER_A = 97;
 const CHAR_LOWER_F = 102;
 const LOWER_CASE_BIT = 0x20;
+const ZONE_ID = /^[^\s%/[\]]+$/;
+const LOCAL_NAME = /^(?:[0-9a-z_-]+\.)*localhost$/i;
 
 // Four decimal octets from `start` to the end of the text, no leading zeros
 const readIpv4 = (text, start, bytes, offset) => {
@@ -1760,6 +1763,36 @@ const bytesToIp = (bytes) => {
   if (size === IPV4_BYTES) return writeIpv4(bytes, 0);
   if (size === IPV6_BYTES) return writeIpv6(bytes);
   throw new TypeError('IP address must be a Uint8Array of 4 or 16 bytes');
+};
+
+// An IPv6 address can have a zone id. Node.js reports interface names that
+// net.isIPv6 refuses, such as docker_gwbridge, so more than it accepts is read
+const readScoped = (text) => {
+  const at = text.indexOf('%');
+  if (at === -1) return ipToBytes(text);
+  if (!ZONE_ID.test(text.slice(at + 1))) return null;
+  const address = text.slice(0, at);
+  return address.includes(':') ? readIpv6(address) : null;
+};
+
+const isLoopbackIpv6 = (bytes) => {
+  if (isMapped(bytes)) return bytes[IPV4_TAIL] === LOOPBACK_NET;
+  const last = IPV6_BYTES - 1;
+  for (let i = 0; i < last; i++) {
+    if (bytes[i] !== 0) return false;
+  }
+  return bytes[last] === 1;
+};
+
+// Only the given text is looked at, a name is not resolved
+const isLoopback = (host) => {
+  if (typeof host !== 'string') return false;
+  const isBracketed = host.startsWith('[') && host.endsWith(']');
+  const bytes = readScoped(isBracketed ? host.slice(1, -1) : host);
+  // Brackets are for IPv6 only: no name with them matches the pattern
+  if (bytes === null) return LOCAL_NAME.test(host);
+  if (bytes.length === IPV6_BYTES) return isLoopbackIpv6(bytes);
+  return !isBracketed && bytes[0] === LOOPBACK_NET;
 };
 
 // wait-queue.js
@@ -3953,6 +3986,7 @@ export {
   parseRange,
   ipToBytes,
   bytesToIp,
+  isLoopback,
   Pool,
   Lease,
   Result,

@@ -141,6 +141,8 @@ different reason:
   keys, in any order
 - Added `ipToBytes` and `bytesToIp`: strict IPv4 and IPv6 text to bytes and
   bytes to canonical RFC 5952 text, also in the browser module
+- Added `isLoopback`: tells `localhost`, `*.localhost`, `127.0.0.0/8`, `::1`
+  and IPv4-mapped loopback by the text of a host name or an address
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 

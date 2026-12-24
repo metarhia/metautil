@@ -50,6 +50,8 @@
 - `bytesToIp` writes an IPv6 address as Node.js reports it for a socket,
   except the deprecated IPv4-compatible range `::/96` from `::1:0` up: it is
   `::1:2` here and `::0.1.0.2` in Node.js. `ipToBytes` reads both.
+- `isLoopback` is for a parsed host name (`url.hostname`) or a socket
+  address. A value with a port, a path, a trailing dot or spaces is `false`.
 - `Result.fail(null)` and `Result.fail(undefined)` are failures.
 - `hexToBytes` and `base64urlToBytes` return `null` for anything but the
   canonical text of a byte sequence. They never throw and never guess.
@@ -461,6 +463,12 @@ const size = loaded.map((buffer) => buffer.length).unwrap(0);
   RFC 5952 text for 16 bytes: lower case, no leading zeros, the leftmost
   longest run of two or more zero groups as `::`, a dotted tail for an
   IPv4-mapped address. Throws `TypeError` for any other argument
+- `isLoopback(host: unknown): boolean` — `true` for the name `localhost` and
+  names under `.localhost` in any case, IPv4 `127.0.0.0/8`, IPv6 `::1` and
+  an IPv4-mapped loopback (`::ffff:127.0.0.1`) in any spelling. An IPv6
+  address may be in brackets or have a zone id: `[::1]`, `::1%lo`. Anything
+  else is `false`, also `localhost.` with a trailing dot, `127.1`, `0.0.0.0`
+  and `::`. It is a syntactic check of the given text and resolves nothing
 - `httpApiCall(url: string, options: ApiOptions): Promise<object>`
   - `options.method?: HttpMethod`
   - `options.headers?: object`

@@ -12,6 +12,7 @@ import {
   hexToBytes,
   ipToBytes,
   isIntegerInRange,
+  isLoopback,
   isPlainObject,
   KeyedSemaphore,
   List,
@@ -227,3 +228,7 @@ const ipBytes: Uint8Array | null = ipToBytes('::FFFF:192.0.2.1');
 const ipText: string = ipBytes ? bytesToIp(ipBytes) : '';
 // @ts-expect-error an address is converted from bytes, not from text
 bytesToIp(ipText);
+
+const isLocal: boolean = isLoopback(new URL('http://[::1]:8000/').hostname);
+// @ts-expect-error a host is required
+isLoopback();
