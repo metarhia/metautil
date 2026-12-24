@@ -217,6 +217,15 @@ const remember = (map, key, value, capacity, onEvict) => {
   return value;
 };
 
+// numbers.js
+
+const isIntegerInRange = (value, min = 0, max = Number.MAX_SAFE_INTEGER) =>
+  Number.isSafeInteger(value) &&
+  typeof min === 'number' &&
+  typeof max === 'number' &&
+  value >= min &&
+  value <= max;
+
 // timers.js
 
 // Larger delays overflow the signed 32-bit timer range in Node and browsers.
@@ -3471,6 +3480,7 @@ export {
   chunksOf,
   trimOldest,
   remember,
+  isIntegerInRange,
   toBool,
   timeout,
   delay,

@@ -340,6 +340,34 @@ const size = loaded.map((buffer) => buffer.length).unwrap(0);
   - `options.headers?: object`
   - `options.body?: Body`
 
+## Number utilities
+
+- `isIntegerInRange(value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): boolean`
+  is `true` only when `value` is a safe integer and `min <= value <= max`,
+  both bounds inclusive. It is `false` for `NaN`, `Infinity`, fractions,
+  numeric strings, `BigInt`, `Number` objects and integers outside the safe
+  range, and when a bound is not a number, is `NaN` or `min > max`. It never
+  throws. `-0` is treated as `0`. In TypeScript it narrows `value` to
+  `number`.
+
+```js
+isIntegerInRange(42); // true: a counter, size or timestamp from 0
+isIntegerInRange(-1); // false
+isIntegerInRange('42'); // false
+isIntegerInRange(8000, 1, 65535); // true: a port
+isIntegerInRange(-5, -10, 10); // true
+isIntegerInRange(5, -Infinity); // true: any safe integer
+```
+
+| Check                                | Call                                 |
+| ------------------------------------ | ------------------------------------ |
+| natural number: `isNatural(v)`       | `isIntegerInRange(v)`                |
+| count up to a limit: `isCount(v, n)` | `isIntegerInRange(v, 0, n)`          |
+| sequence number from 1: `isSeq(v)`   | `isIntegerInRange(v, 1)`             |
+| timer delay: `isTimeout(v)`          | `isIntegerInRange(v, 0, 2147483647)` |
+| TCP or UDP port                      | `isIntegerInRange(v, 1, 65535)`      |
+| option in `min..max`                 | `isIntegerInRange(v, min, max)`      |
+
 ## Objects utilities
 
 - `makePrivate(instance: object): object`

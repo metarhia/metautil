@@ -64,6 +64,7 @@ const EXPORTS = [
   'isFirstUpper',
   'isHashObject',
   'isInstanceOf',
+  'isIntegerInRange',
   'jsonParse',
   'makePrivate',
   'md5',

@@ -3,6 +3,7 @@ import {
   collect,
   Emitter,
   KeyedSemaphore,
+  isIntegerInRange,
   List,
   partitionPoint,
   Pool,
@@ -101,6 +102,23 @@ const trimAny = (collection: Map<string, number> | Set<string>) => {
   trimOldest(collection, 10, (key) => void key.length);
 };
 void trimAny;
+const input: unknown = JSON.parse('8000');
+if (isIntegerInRange(input, 1, 65535)) {
+  const port: number = input;
+  void port;
+}
+const natural: boolean = isIntegerInRange(input);
+const checkPort = (port: number): number => {
+  if (!isIntegerInRange(port, 1, 65535)) throw new Error(port.toFixed(0));
+  return port;
+};
+void checkPort;
+const readCount = (value: string | number) => {
+  if (isIntegerInRange(value, 0, 100)) return value.toFixed(0);
+  // @ts-expect-error a number out of range is still a number
+  return value.trim();
+};
+void readCount;
 
 // @ts-expect-error the payload is required
 ee.emit('name');
@@ -139,3 +157,5 @@ trimOldest(sorted, 10);
 remember(cache, 'c', 3);
 // @ts-expect-error the callback gets the key and the value of the map
 trimOldest(cache, 10, (key: number) => void key);
+// @ts-expect-error the bounds are numbers
+isIntegerInRange(input, '1');

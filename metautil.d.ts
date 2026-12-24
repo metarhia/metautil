@@ -261,6 +261,16 @@ export function remember<K, V>(
   onEvict?: (key: K, value: V) => void,
 ): V;
 
+// Submodule: numbers
+
+// The optional tag keeps `number` in the false branch: a number can be out
+// of range
+export function isIntegerInRange(
+  value: unknown,
+  min?: number,
+  max?: number,
+): value is number & { readonly __integer?: never };
+
 // Submodule: semaphore
 
 export interface SemaphoreOptions {

@@ -117,6 +117,8 @@ different reason:
 - Added `trimOldest` and `remember`: bound a `Map` or `Set` used as a FIFO
   or LRU cache by evicting the oldest entries, with an optional callback
   for each evicted entry
+- Added `isIntegerInRange`: check that a value is a safe integer within
+  inclusive bounds, from `0` by default
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 
