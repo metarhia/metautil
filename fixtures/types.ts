@@ -1,8 +1,10 @@
+import { Socket } from 'node:net';
 import {
   anySignal,
   base64urlToBytes,
   bytesToBase64url,
   bytesToHex,
+  bytesToIp,
   chunksOf,
   collect,
   deepFreeze,
@@ -10,7 +12,10 @@ import {
   Emitter,
   hasExactKeys,
   hexToBytes,
+  ipNetwork,
+  ipToBytes,
   isIntegerInRange,
+  isLoopback,
   isPlainObject,
   KeyedSemaphore,
   List,
@@ -244,3 +249,19 @@ void [modelId, userId, userIdText, createdAt];
 settings.limits.size = 2;
 // @ts-expect-error a nested array is read-only
 settings.tags.push('b');
+
+const ipBytes: Uint8Array | null = ipToBytes('::FFFF:192.0.2.1');
+const ipText: string = ipBytes ? bytesToIp(ipBytes) : '';
+// @ts-expect-error an address is converted from bytes, not from text
+bytesToIp(ipText);
+
+const isLocal: boolean = isLoopback(new URL('http://[::1]:8000/').hostname);
+// @ts-expect-error a host is required
+isLoopback();
+
+const limits = new Map<string, number>();
+limits.set(ipNetwork('2001:db8:1:2::1'), 1);
+const peer: string | undefined = ipNetwork(new Socket().remoteAddress);
+void peer;
+// @ts-expect-error the address is a string
+ipNetwork(ipBytes);

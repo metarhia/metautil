@@ -15,6 +15,7 @@
     "circular.js",
     "events.js",
     "http.js",
+    "ip.js",
     "wait-queue.js",
     "pool.js",
     "result.js",

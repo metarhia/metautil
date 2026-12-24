@@ -140,6 +140,12 @@ different reason:
   including objects created in another realm
 - Added `hasExactKeys`: a plain object has exactly the given own enumerable
   keys, in any order
+- Added `ipToBytes` and `bytesToIp`: strict IPv4 and IPv6 text to bytes and
+  bytes to canonical RFC 5952 text, also in the browser module
+- Added `isLoopback`: tells `localhost`, `*.localhost`, `127.0.0.0/8`, `::1`
+  and IPv4-mapped loopback by the text of a host name or an address
+- Added `ipNetwork`: the key of a client for rate and connection limits, an
+  IPv4 address or an IPv6 `/64` network, the same for a mapped IPv4 address
 - Added `deepFreeze`: freezes nested plain objects and arrays, safe for
   cycles, shared references and deep nesting, and leaves class instances and
   live objects such as timers and signals as they are. It is for data: objects

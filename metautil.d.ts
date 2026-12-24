@@ -186,6 +186,11 @@ export function receiveBody(
 ): Promise<Buffer>;
 export function ipToInt(ip?: string): number;
 export function intToIp(int: number): string;
+export function ipToBytes(ip: unknown): Uint8Array | null;
+export function bytesToIp(bytes: Uint8Array): string;
+export function isLoopback(host: unknown): boolean;
+export function ipNetwork(ip: string): string;
+export function ipNetwork(ip: string | undefined): string | undefined;
 export function httpApiCall(url: string, options: ApiOptions): Promise<object>;
 
 // Submodule: objects
