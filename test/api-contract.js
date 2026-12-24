@@ -64,6 +64,7 @@ const EXPORTS = [
   'hexToBytes',
   'httpApiCall',
   'intToIp',
+  'ipNetwork',
   'ipToBytes',
   'ipToInt',
   'isConstant',

@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 const metautil = require('..');
 
-const { ipToBytes, bytesToIp, isLoopback } = metautil;
+const { ipToBytes, bytesToIp, isLoopback, ipNetwork } = metautil;
 
 const RANDOM_CASES = 8000;
 const HEX_DIGITS = '0123456789abcdefABCDEF';
@@ -563,6 +563,10 @@ test('IP: the browser module has the same functions', async (t) => {
   for (const host of hosts) {
     assert.equal(browser.isLoopback(host), isLoopback(host), host);
   }
+  const clients = ['192.0.2.1', '::ffff:192.0.2.1', '2001:DB8::1%1', 'none'];
+  for (const client of clients) {
+    assert.equal(browser.ipNetwork(client), ipNetwork(client), client);
+  }
 });
 
 test('IP: isLoopback tells only the listed names and ranges', () => {
@@ -844,5 +848,239 @@ test('IP: isLoopback reads host names of parsed URLs', () => {
   ];
   for (const [url, expected] of cases) {
     assert.equal(isLoopback(new URL(url).hostname), expected, url);
+  }
+});
+
+// The helper of impress, lib/visitor.js: the same networks in another text
+const impressNetworkOf = (source) => {
+  if (!net.isIPv6(source)) return source;
+  const address = nodeText(source);
+  if (address.startsWith('::ffff:') && address.includes('.')) {
+    return address.slice(7);
+  }
+  const [head, tail] = address.split('::');
+  const groups = head ? head.split(':') : [];
+  if (groups.length < 4) {
+    const end = tail ? tail.split(':') : [];
+    while (groups.length + end.length < 8) groups.push('0');
+    groups.push(...end);
+  }
+  return `${groups.slice(0, 4).join(':')}::/64`;
+};
+
+// The helper of metaice, lib/addresses.js: it expects the text of a socket
+const metaiceAddressGroup = (text) => {
+  if (net.isIP(text) !== 6) return text;
+  const tail = text.slice(7);
+  if (text.startsWith('::ffff:') && net.isIPv4(tail)) return tail;
+  return hex(ipToBytes(text).subarray(0, 8));
+};
+
+test('IP: ipNetwork keeps IPv4 and unwraps mapped IPv4', () => {
+  const cases = [
+    ['192.0.2.1', '192.0.2.1'],
+    ['0.0.0.0', '0.0.0.0'],
+    ['127.0.0.1', '127.0.0.1'],
+    ['255.255.255.255', '255.255.255.255'],
+    ['::ffff:192.0.2.1', '192.0.2.1'],
+    ['::FFFF:192.0.2.1', '192.0.2.1'],
+    ['::ffff:c000:201', '192.0.2.1'],
+    ['::FFFF:C000:0201', '192.0.2.1'],
+    ['0:0:0:0:0:ffff:c000:201', '192.0.2.1'],
+    ['0:0:0:0:0:FFFF:192.0.2.1', '192.0.2.1'],
+    ['0000:0000:0000:0000:0000:ffff:c000:0201', '192.0.2.1'],
+    ['::ffff:1.2.3.4', '1.2.3.4'],
+    ['::FFFF:102:304', '1.2.3.4'],
+    ['0:0:0:0:0:ffff:102:304', '1.2.3.4'],
+    ['::ffff:0:0', '0.0.0.0'],
+    ['::ffff:ffff:ffff', '255.255.255.255'],
+    ['::ffff:127.0.0.1', '127.0.0.1'],
+  ];
+  for (const [text, expected] of cases) {
+    assert.equal(ipNetwork(text), expected, text);
+    assert.equal(ipNetwork(expected), expected, text);
+    assert.equal(net.isIPv4(expected), true, text);
+  }
+});
+
+test('IP: ipNetwork gives the /64 network of IPv6', () => {
+  const cases = [
+    ['2001:db8:1:2::1', '2001:db8:1:2::/64'],
+    ['2001:DB8:1:2:A:B:C:D', '2001:db8:1:2::/64'],
+    ['2001:0db8:0001:0002:ffff:ffff:ffff:ffff', '2001:db8:1:2::/64'],
+    ['2001:db8:1:2::', '2001:db8:1:2::/64'],
+    ['2001:db8::1', '2001:db8::/64'],
+    ['2001:db8:0:0:1::', '2001:db8::/64'],
+    ['2001:db8:0:1::9', '2001:db8:0:1::/64'],
+    ['2001:0:0:1::1', '2001:0:0:1::/64'],
+    ['2001:0:1:0:1:2:3:4', '2001:0:1::/64'],
+    ['1:2:3:4:5:6:7:8', '1:2:3:4::/64'],
+    ['1::8', '1::/64'],
+    ['0:1::8', '0:1::/64'],
+    ['0:0:1::8', '0:0:1::/64'],
+    ['0:0:0:1::8', '0:0:0:1::/64'],
+    ['::', '::/64'],
+    ['::1', '::/64'],
+    ['::1:2:3:4', '::/64'],
+    ['::192.0.2.1', '::/64'],
+    ['::fffe:192.0.2.1', '::/64'],
+    ['fe80::1', 'fe80::/64'],
+    ['fe80::1:2:3:4', 'fe80::/64'],
+    ['ff02::1', 'ff02::/64'],
+    ['64:ff9b::192.0.2.1', '64:ff9b::/64'],
+    ['1:2:3:4:5:6:192.0.2.1', '1:2:3:4::/64'],
+    ['ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', 'ffff:ffff:ffff:ffff::/64'],
+  ];
+  for (const [text, expected] of cases) {
+    assert.equal(ipNetwork(text), expected, text);
+    assert.equal(ipNetwork(text.toUpperCase()), expected, text);
+    const prefix = expected.slice(0, -3);
+    assert.equal(expected.endsWith('/64'), true, text);
+    assert.equal(nodeText(prefix), prefix, text);
+    assert.equal(ipNetwork(prefix), expected, text);
+  }
+});
+
+test('IP: ipNetwork drops a zone id', () => {
+  assert.equal(ipNetwork('fe80::1%eth0'), 'fe80::/64');
+  assert.equal(ipNetwork('fe80::1%1'), 'fe80::/64');
+  assert.equal(ipNetwork('FE80::A:B%en-0.1'), 'fe80::/64');
+  assert.equal(ipNetwork('::1%lo'), '::/64');
+  assert.equal(ipNetwork('::ffff:192.0.2.1%lo'), '192.0.2.1');
+  assert.equal(ipNetwork('fe80::1%eth0'), ipNetwork('fe80::2%eth1'));
+  assert.equal(ipNetwork('fe80::42:1%docker_gwbridge'), 'fe80::/64');
+  assert.equal(ipNetwork('fe80::42:2%docker_gwbridge'), 'fe80::/64');
+});
+
+test('IP: ipNetwork returns anything but an address unchanged', () => {
+  const samples = [
+    '',
+    'none',
+    'unknown',
+    'localhost',
+    'example.com',
+    '/run/app.sock',
+    '\\\\.\\pipe\\app',
+    '[::1]',
+    '[2001:db8::1]:443',
+    '192.0.2.1:8000',
+    '192.0.2.1%eth0',
+    '192.0.2',
+    '192.0.2.01',
+    '192.0.2.256',
+    '2001:db8::1/64',
+    '2001:db8:1:2::/64',
+    '2001:db8::1::',
+    '2001:db8::g',
+    '1:2:3:4:5:6:7',
+    '::ffff:192.0.2.256',
+    ' 2001:db8::1',
+    '2001:db8::1 ',
+    'fe80::1%',
+    'fe80::1%a b',
+    'fe80::1%eth0/64',
+    'fe80::1%[eth0]',
+    'fe80::g%a_b',
+    'fe80::1%eth0%1',
+    '%eth0',
+  ];
+  for (const text of samples) {
+    assert.equal(ipNetwork(text), text, JSON.stringify(text));
+    assert.equal(net.isIP(text), 0, JSON.stringify(text));
+  }
+  const key = {};
+  const values = [undefined, null, 0, 42, NaN, true, key, Symbol.iterator];
+  for (const value of values) assert.equal(ipNetwork(value), value);
+  assert.equal(ipNetwork(), undefined);
+});
+
+test('IP: ipNetwork groups connections as metaice does', () => {
+  assert.equal(ipNetwork('192.0.2.1'), '192.0.2.1');
+  assert.equal(ipNetwork('::ffff:192.0.2.1'), '192.0.2.1');
+  assert.notEqual(ipNetwork('::ffff:192.0.2.2'), '192.0.2.1');
+  const group = ipNetwork('2001:db8:1:2::1');
+  assert.equal(group, '2001:db8:1:2::/64');
+  assert.equal(ipNetwork('2001:db8:1:2:ffff:ffff:ffff:ffff'), group);
+  assert.equal(ipNetwork('2001:DB8:1:2::9'), group);
+  assert.notEqual(ipNetwork('2001:db8:1:3::1'), group);
+  assert.equal(metaiceAddressGroup('2001:db8:1:2::1'), '20010db800010002');
+  assert.equal(metaiceAddressGroup('::ffff:c000:201'), '0000000000000000');
+  assert.equal(ipNetwork('::ffff:c000:201'), '192.0.2.1');
+});
+
+test('IP: ipNetwork names visitors as impress does', () => {
+  const held = ipNetwork('2001:0DB8:0000:1:2:3:4:5');
+  assert.equal(held, '2001:db8:0:1::/64');
+  assert.equal(ipNetwork('2001:db8:0:1::9'), held);
+  assert.equal(ipNetwork('2001:db8::1:0:0:0:1'), held);
+  assert.notEqual(ipNetwork('2001:db8:0:2::9'), held);
+  assert.equal(ipNetwork('::ffff:192.0.2.1'), ipNetwork('192.0.2.1'));
+  assert.equal(ipNetwork('0:0:0:0:0:FFFF:c000:201'), ipNetwork('192.0.2.1'));
+  assert.notEqual(ipNetwork('::ffff:192.0.2.2'), ipNetwork('192.0.2.1'));
+  assert.equal(ipNetwork('::192.0.2.1'), ipNetwork('::1'));
+  assert.equal(impressNetworkOf('2001:db8::1'), '2001:db8:0:0::/64');
+  assert.equal(ipNetwork('2001:db8::1'), '2001:db8::/64');
+  assert.equal(impressNetworkOf('::1'), '0:0:0:0::/64');
+  assert.equal(ipNetwork('::1'), '::/64');
+});
+
+test('IP: ipNetwork has one key for each /64 and each spelling', () => {
+  const random = createRandom(4632);
+  const keys = new Map();
+  for (let i = 0; i < 2500; i++) {
+    const bytes = randomBytes(random);
+    const text = spell(random, bytes);
+    const key = ipNetwork(text);
+    assert.equal(ipNetwork(spell(random, bytes)), key, text);
+    assert.equal(ipNetwork(bytesToIp(bytes)), key, text);
+    const isMapped = bytesToIp(bytes).includes('.');
+    const size = isMapped ? 16 : 8;
+    const network = hex(bytes.subarray(isMapped ? 12 : 0, size));
+    assert.equal(keys.get(key) ?? network, network, text);
+    keys.set(key, network);
+    if (isMapped) {
+      assert.equal(key, bytes.subarray(12).join('.'), text);
+      assert.equal(key, impressNetworkOf(text), text);
+      assert.equal(key, metaiceAddressGroup(nodeText(text)), text);
+      continue;
+    }
+    const prefix = key.slice(0, -3);
+    assert.equal(key, `${prefix}/64`, text);
+    assert.equal(nodeText(prefix), prefix, text);
+    assert.equal(hex(ipToBytes(prefix)), network.padEnd(32, '0'), text);
+    const impress = impressNetworkOf(text).slice(0, -3);
+    assert.equal(hex(ipToBytes(impress)), hex(ipToBytes(prefix)), text);
+    assert.equal(metaiceAddressGroup(nodeText(text)), network, text);
+    const host = Uint8Array.from(bytes);
+    host[8 + random(8)] ^= 1 << random(8);
+    assert.equal(ipNetwork(spell(random, host)), key, text);
+    const other = Uint8Array.from(bytes);
+    other[random(8)] ^= 1 << random(8);
+    assert.notEqual(ipNetwork(bytesToIp(other)), key, text);
+  }
+  assert.equal(new Set(keys.values()).size, keys.size);
+  assert.equal(keys.size > 1000, true);
+});
+
+test('IP: ipNetwork masks as net.BlockList does', () => {
+  const random = createRandom(4007);
+  for (let i = 0; i < 400; i++) {
+    const bytes = randomBytes(random);
+    if (bytesToIp(bytes).includes('.')) continue;
+    const text = spell(random, bytes);
+    const key = ipNetwork(text);
+    const list = new net.BlockList();
+    list.addSubnet(key.slice(0, -3), 64, 'ipv6');
+    assert.equal(list.check(text, 'ipv6'), true, text);
+    const host = Uint8Array.from(bytes);
+    for (let j = 8; j < 16; j++) host[j] = random(256);
+    const neighbour = bytesToIp(host);
+    assert.equal(list.check(neighbour, 'ipv6'), true, text);
+    assert.equal(ipNetwork(neighbour), key, text);
+    const other = Uint8Array.from(bytes);
+    other[random(8)] ^= 1 << random(8);
+    const stranger = bytesToIp(other);
+    assert.equal(list.check(stranger, 'ipv6'), false, text);
+    assert.notEqual(ipNetwork(stranger), key, text);
   }
 });

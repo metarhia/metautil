@@ -469,14 +469,22 @@ const size = loaded.map((buffer) => buffer.length).unwrap(0);
   address may be in brackets or have a zone id: `[::1]`, `::1%lo`. Anything
   else is `false`, also `localhost.` with a trailing dot, `127.1`, `0.0.0.0`
   and `::`. It is a syntactic check of the given text and resolves nothing
+- `ipNetwork(ip: string): string` — the key to count a client by in rate and
+  connection limits. An IPv4 address is the key itself. An IPv4-mapped IPv6
+  address gives its IPv4 address, so a dual-stack listener and an IPv4
+  listener agree. Any other IPv6 address gives its `/64` network in RFC 5952
+  text, because one host usually owns a whole `/64`. A zone id is dropped,
+  whatever characters the interface name has except white space, `%`, `/` and
+  brackets. A value that is not an IP address, a non-string too, is returned
+  unchanged, so the name of a Unix socket or a placeholder stays a usable key
 - `httpApiCall(url: string, options: ApiOptions): Promise<object>`
   - `options.method?: HttpMethod`
   - `options.headers?: object`
   - `options.body?: Body`
 
-`ipToBytes` and `bytesToIp` have no dependencies on Node.js and are a part of
-the browser module. Together they give one text for every spelling of an
-address:
+`ipToBytes`, `bytesToIp`, `isLoopback` and `ipNetwork` have no dependencies
+on Node.js and are a part of the browser module. `ipToBytes` and `bytesToIp`
+together give one text for every spelling of an address:
 
 ```js
 const canonical = (ip) => bytesToIp(ipToBytes(ip)); // throws if not an IP
@@ -486,6 +494,13 @@ canonical('0:0:0:0:0:FFFF:C000:201'); // '::ffff:192.0.2.1'
 // IPv4 client of a dual-stack socket
 const bytes = ipToBytes('::ffff:192.0.2.1');
 bytesToIp(bytes.subarray(12)); // '192.0.2.1'
+
+ipNetwork('192.0.2.1'); // '192.0.2.1'
+ipNetwork('::FFFF:C000:201'); // '192.0.2.1'
+ipNetwork('2001:DB8:1:2:a:b:c:d'); // '2001:db8:1:2::/64'
+ipNetwork('2001:db8:1:2::1'); // '2001:db8:1:2::/64'
+ipNetwork('fe80::1%eth0'); // 'fe80::/64'
+ipNetwork('/run/app.sock'); // '/run/app.sock'
 ```
 
 ## Number utilities

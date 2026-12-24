@@ -1626,6 +1626,8 @@ const IPV6_GROUPS = 8;
 const IPV4_TAIL = IPV6_BYTES - IPV4_BYTES;
 const MAPPED_ZEROS = 10;
 const LOOPBACK_NET = 127;
+const NETWORK_BITS = 64;
+const NETWORK_BYTES = NETWORK_BITS / 8;
 const GROUP_DIGITS = 4;
 const CHAR_DOT = 46;
 const CHAR_ZERO = 48;
@@ -1793,6 +1795,16 @@ const isLoopback = (host) => {
   if (bytes === null) return LOCAL_NAME.test(host);
   if (bytes.length === IPV6_BYTES) return isLoopbackIpv6(bytes);
   return !isBracketed && bytes[0] === LOOPBACK_NET;
+};
+
+// One IPv6 host usually owns a whole /64, so it counts as one client
+const ipNetwork = (ip) => {
+  if (typeof ip !== 'string' || !ip.includes(':')) return ip;
+  const bytes = readScoped(ip);
+  if (bytes === null) return ip;
+  if (isMapped(bytes)) return writeIpv4(bytes, IPV4_TAIL);
+  bytes.fill(0, NETWORK_BYTES);
+  return `${writeIpv6(bytes)}/${NETWORK_BITS}`;
 };
 
 // wait-queue.js
@@ -3987,6 +3999,7 @@ export {
   ipToBytes,
   bytesToIp,
   isLoopback,
+  ipNetwork,
   Pool,
   Lease,
   Result,

@@ -143,6 +143,8 @@ different reason:
   bytes to canonical RFC 5952 text, also in the browser module
 - Added `isLoopback`: tells `localhost`, `*.localhost`, `127.0.0.0/8`, `::1`
   and IPv4-mapped loopback by the text of a host name or an address
+- Added `ipNetwork`: the key of a client for rate and connection limits, an
+  IPv4 address or an IPv6 `/64` network, the same for a mapped IPv4 address
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 

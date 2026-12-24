@@ -1,3 +1,4 @@
+import { Socket } from 'node:net';
 import {
   anySignal,
   base64urlToBytes,
@@ -10,6 +11,7 @@ import {
   Emitter,
   hasExactKeys,
   hexToBytes,
+  ipNetwork,
   ipToBytes,
   isIntegerInRange,
   isLoopback,
@@ -232,3 +234,10 @@ bytesToIp(ipText);
 const isLocal: boolean = isLoopback(new URL('http://[::1]:8000/').hostname);
 // @ts-expect-error a host is required
 isLoopback();
+
+const limits = new Map<string, number>();
+limits.set(ipNetwork('2001:db8:1:2::1'), 1);
+const peer: string | undefined = ipNetwork(new Socket().remoteAddress);
+void peer;
+// @ts-expect-error the address is a string
+ipNetwork(ipBytes);
