@@ -50,6 +50,8 @@
 - `Result.fail(null)` and `Result.fail(undefined)` are failures.
 - `hexToBytes` and `base64urlToBytes` return `null` for anything but the
   canonical text of a byte sequence. They never throw and never guess.
+- `toBytes` returns a view, not a copy: writes through the result change the
+  source data. `concatBytes` always copies.
 
 ## Async utilities
 
@@ -283,6 +285,9 @@ Decoders return `null` for malformed input instead of throwing.
   length is not `4n + 1` and the unused bits of the last character are zero
 - `concatBytes(...parts: Uint8Array[]): Uint8Array` — always a new array,
   empty for no parts; throws `TypeError` unless every part is a `Uint8Array`
+- `toBytes(data: unknown): Uint8Array | null` — a `Uint8Array` as is, a
+  zero-copy view of any other typed array, `DataView`, `ArrayBuffer` or
+  `SharedArrayBuffer`, `null` for anything else (string, `Blob`, plain array)
 
 Encoders and `concatBytes` throw `TypeError` unless the argument is a
 `Uint8Array` (a `Buffer` or an array from another realm qualifies), so an
@@ -302,6 +307,10 @@ base64urlToBytes('-_9'); // null: the same bytes as '-_8'
 const head = Uint8Array.of(1, 2);
 concatBytes(head, Uint8Array.of(3)); // Uint8Array [1, 2, 3]
 concatBytes(head) === head; // false: a copy
+
+const digest = await crypto.subtle.digest('SHA-256', head); // ArrayBuffer
+bytesToHex(toBytes(digest)); // 'a12871fe...'
+toBytes('text'); // null
 ```
 
 A decoder reports a failure the same way as `jsonParse`, so the caller picks
@@ -318,6 +327,12 @@ const parseKey = (text) => {
 
 The base64url codec uses no `Buffer`, `btoa` or `atob`: it runs unchanged in
 the browser and encodes large inputs in one pass.
+
+`toBytes` never copies: the result shares memory with `data`. It never throws
+and returns `null` for a detached buffer. Like the other functions it reads
+the internal type of a value, not `instanceof`, so data created in a `vm`
+context or another frame is accepted and an object that fakes
+`Symbol.toStringTag` or borrows a prototype is not.
 
 ## Crypto utilities
 

@@ -133,6 +133,8 @@ different reason:
   for `Uint8Array`, the decoder accepts only the canonical text, else `null`
 - Added `concatBytes`: joins `Uint8Array` parts into a new array and throws
   `TypeError` for any other part
+- Added `toBytes`: zero-copy `Uint8Array` over a typed array, `DataView`,
+  `ArrayBuffer` or `SharedArrayBuffer` of any realm, `null` for other values
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 

@@ -17,6 +17,7 @@ import {
   Semaphore,
   throttle,
   timeoutify,
+  toBytes,
   TokenBucket,
   trimOldest,
   UnrolledList,
@@ -157,6 +158,10 @@ const unchecked: Uint8Array = base64urlToBytes(text);
 const joined: Uint8Array = concatBytes(new Uint8Array(1), Buffer.from('a'));
 // @ts-expect-error parts are passed as separate arguments
 concatBytes([joined, joined]);
+
+const view: Uint8Array | null = toBytes(new DataView(new ArrayBuffer(2)));
+// @ts-expect-error anything but binary data gives null
+bytesToHex(toBytes('text'));
 
 // @ts-expect-error hex text is decoded with hexToBytes first
 bytesToHex(hex);

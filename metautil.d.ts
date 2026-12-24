@@ -61,6 +61,7 @@ export function hexToBytes(hex: string): Uint8Array<ArrayBuffer> | null;
 export function bytesToBase64url(bytes: Uint8Array): string;
 export function base64urlToBytes(text: string): Uint8Array<ArrayBuffer> | null;
 export function concatBytes(...parts: Uint8Array[]): Uint8Array<ArrayBuffer>;
+export function toBytes(data: unknown): Uint8Array | null;
 
 // Submodule: crypto
 

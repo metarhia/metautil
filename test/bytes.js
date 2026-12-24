@@ -11,6 +11,7 @@ const {
   bytesToBase64url,
   base64urlToBytes,
   concatBytes,
+  toBytes,
 } = require('..');
 
 // Deterministic generator, so a failure is reproducible
@@ -544,4 +545,202 @@ test('Bytes: concatBytes matches Buffer.concat', () => {
   const joined = concatBytes(...many);
   assert.equal(joined.length, 1000);
   assert.equal(joined[999], 999 & 255);
+});
+
+const detach = (buffer) => {
+  structuredClone(buffer, { transfer: [buffer] });
+};
+
+test('Bytes: toBytes returns a Uint8Array as is', () => {
+  const bytes = Uint8Array.of(1, 2, 3);
+  assert.equal(toBytes(bytes), bytes);
+  const part = bytes.subarray(1);
+  assert.equal(toBytes(part), part);
+  const buffer = Buffer.from('ab');
+  assert.equal(toBytes(buffer), buffer);
+  const empty = new Uint8Array(0);
+  assert.equal(toBytes(empty), empty);
+  const foreign = vm.runInNewContext('new Uint8Array([1, 2])');
+  assert.equal(foreign instanceof Uint8Array, false);
+  assert.equal(toBytes(foreign), foreign);
+});
+
+test('Bytes: toBytes views the bytes of another typed array', () => {
+  const words = new Uint16Array([0x0201, 0x0403, 0x0605]).subarray(1);
+  const bytes = toBytes(words);
+  assert.equal(isPlainBytes(bytes), true);
+  assert.equal(bytes.buffer, words.buffer);
+  assert.equal(bytes.byteOffset, 2);
+  assert.equal(bytes.length, 4);
+  const littleEndian = new Uint8Array(Uint16Array.of(1).buffer)[0] === 1;
+  const expected = littleEndian ? [3, 4, 5, 6] : [4, 3, 6, 5];
+  assert.deepEqual(Array.from(bytes), expected);
+  bytes.fill(0);
+  assert.deepEqual(Array.from(words), [0, 0]);
+
+  const types = [
+    Int8Array,
+    Uint8ClampedArray,
+    Int16Array,
+    Uint16Array,
+    Int32Array,
+    Uint32Array,
+    Float32Array,
+    Float64Array,
+    BigInt64Array,
+    BigUint64Array,
+  ];
+  for (const TypedArray of types) {
+    const { name, BYTES_PER_ELEMENT } = TypedArray;
+    const array = new TypedArray(new ArrayBuffer(32), 8, 2);
+    const view = toBytes(array);
+    assert.equal(isPlainBytes(view), true, name);
+    assert.equal(view.buffer, array.buffer, name);
+    assert.equal(view.byteOffset, 8, name);
+    assert.equal(view.length, 2 * BYTES_PER_ELEMENT, name);
+  }
+});
+
+test('Bytes: toBytes views the bytes of a DataView', () => {
+  const buffer = Uint8Array.of(9, 1, 2, 3, 9).buffer;
+  const data = new DataView(buffer, 1, 3);
+  const bytes = toBytes(data);
+  assert.equal(isPlainBytes(bytes), true);
+  assert.equal(bytes.buffer, buffer);
+  assert.equal(bytes.byteOffset, 1);
+  assert.deepEqual(bytes, Uint8Array.of(1, 2, 3));
+  bytes[0] = 7;
+  assert.equal(data.getUint8(0), 7);
+  assert.equal(toBytes(new DataView(new ArrayBuffer(0))).length, 0);
+});
+
+test('Bytes: toBytes wraps an ArrayBuffer without copying', () => {
+  const buffer = Uint8Array.of(1, 2, 3).buffer;
+  const bytes = toBytes(buffer);
+  assert.equal(isPlainBytes(bytes), true);
+  assert.equal(bytes.buffer, buffer);
+  assert.equal(bytes.byteOffset, 0);
+  assert.deepEqual(bytes, Uint8Array.of(1, 2, 3));
+  bytes[0] = 7;
+  assert.equal(new Uint8Array(buffer)[0], 7);
+  assert.equal(toBytes(new ArrayBuffer(0)).length, 0);
+  assert.equal(bytesToHex(toBytes(buffer)), '070203');
+});
+
+test('Bytes: toBytes wraps a SharedArrayBuffer without copying', () => {
+  const shared = new SharedArrayBuffer(4);
+  const bytes = toBytes(shared);
+  assert.equal(isPlainBytes(bytes), true);
+  assert.equal(bytes.buffer, shared);
+  assert.equal(bytes.length, 4);
+  bytes[3] = 5;
+  assert.equal(new Uint8Array(shared)[3], 5);
+  const words = new Uint16Array(shared, 2, 1);
+  assert.equal(toBytes(words).buffer, shared);
+  assert.equal(toBytes(words).byteOffset, 2);
+});
+
+// Impress runs application code in vm contexts: instanceof fails there
+test('Bytes: toBytes accepts binary data from another realm', () => {
+  const context = vm.createContext({});
+  const run = (code) => vm.runInContext(code, context);
+  const buffer = run('new Uint8Array([1, 2, 3, 4]).buffer');
+  assert.equal(buffer instanceof ArrayBuffer, false);
+  const fromBuffer = toBytes(buffer);
+  assert.equal(isPlainBytes(fromBuffer), true);
+  assert.equal(fromBuffer.buffer, buffer);
+  assert.deepEqual(fromBuffer, Uint8Array.of(1, 2, 3, 4));
+
+  const shared = run('new SharedArrayBuffer(3)');
+  assert.equal(shared instanceof SharedArrayBuffer, false);
+  assert.equal(toBytes(shared).buffer, shared);
+  assert.equal(toBytes(shared).length, 3);
+
+  const data = run('new DataView(new Uint8Array([9, 1, 2, 9]).buffer, 1, 2)');
+  assert.equal(isPlainBytes(toBytes(data)), true);
+  assert.deepEqual(toBytes(data), Uint8Array.of(1, 2));
+
+  const words = run('new Uint16Array(2)');
+  assert.equal(isPlainBytes(toBytes(words)), true);
+  assert.equal(toBytes(words).buffer, words.buffer);
+  assert.equal(toBytes(words).length, 4);
+});
+
+test('Bytes: toBytes returns null for anything but binary data', () => {
+  const values = [
+    undefined,
+    null,
+    0,
+    1,
+    NaN,
+    10n,
+    true,
+    '',
+    'text',
+    Symbol('bytes'),
+    () => new Uint8Array(1),
+    ArrayBuffer,
+    Uint8Array,
+    [],
+    [1, 2, 3],
+    {},
+    { length: 2, 0: 1, 1: 2 },
+    { buffer: new ArrayBuffer(2), byteOffset: 0, byteLength: 2 },
+    new String('text'),
+    new Date(0),
+    new Map(),
+    new Blob(['text']),
+    Object.create(null),
+    Uint8Array.prototype,
+    ArrayBuffer.prototype,
+    SharedArrayBuffer.prototype,
+    DataView.prototype,
+  ];
+  for (const value of values) assert.equal(toBytes(value), null);
+  assert.equal(toBytes(), null);
+});
+
+test('Bytes: toBytes is not fooled by a forged type and never throws', () => {
+  const fail = () => {
+    throw new Error('Must not be observed');
+  };
+  const view = new Uint16Array(2);
+  Object.defineProperty(view, 'buffer', { get: fail });
+  const { proxy: revoked, revoke } = Proxy.revocable({}, {});
+  revoke();
+  const forged = [
+    { [Symbol.toStringTag]: 'ArrayBuffer', byteLength: 2, length: 2 },
+    { [Symbol.toStringTag]: 'SharedArrayBuffer', byteLength: 2 },
+    { [Symbol.toStringTag]: 'ArrayBuffer', length: 2 ** 40 },
+    { [Symbol.toStringTag]: 'Uint8Array', length: 2 },
+    { [Symbol.toStringTag]: 'DataView', byteLength: 2 },
+    {
+      get [Symbol.toStringTag]() {
+        return fail();
+      },
+    },
+    Object.create(ArrayBuffer.prototype),
+    Object.setPrototypeOf({ length: 2, 0: 1, 1: 2 }, Uint8Array.prototype),
+    Object.setPrototypeOf({ byteLength: 2 }, DataView.prototype),
+    new Proxy({}, { get: fail, getPrototypeOf: fail, has: fail }),
+    new Proxy(new ArrayBuffer(2), {}),
+    new Proxy(new Uint8Array(2), {}),
+    revoked,
+    view,
+  ];
+  for (const value of forged) assert.equal(toBytes(value), null);
+});
+
+test('Bytes: toBytes returns null for a detached buffer', () => {
+  const buffer = new ArrayBuffer(8);
+  const bytes = new Uint8Array(buffer);
+  const words = new Uint16Array(buffer);
+  const data = new DataView(buffer);
+  detach(buffer);
+  assert.equal(buffer.byteLength, 0);
+  assert.equal(toBytes(buffer), null);
+  assert.equal(toBytes(words), null);
+  assert.equal(toBytes(data), null);
+  assert.equal(toBytes(bytes), bytes);
+  assert.equal(bytes.length, 0);
 });

@@ -105,6 +105,7 @@ const EXPORTS = [
   'timeout',
   'timeoutify',
   'toBool',
+  'toBytes',
   'toCamel',
   'toLower',
   'toLowerCamel',

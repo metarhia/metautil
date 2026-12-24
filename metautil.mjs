@@ -246,6 +246,36 @@ const concatBytes = (...parts) => {
   return bytes;
 };
 
+const byteLengthGetter = (type) =>
+  Object.getOwnPropertyDescriptor(type.prototype, 'byteLength').get;
+
+// Getter of the internal byte length by the tag of a buffer: it throws for
+// anything but a buffer of that type, of any realm, so a tag is not trusted
+const BUFFER_LENGTH = new Map();
+BUFFER_LENGTH.set('[object ArrayBuffer]', byteLengthGetter(ArrayBuffer));
+if (typeof SharedArrayBuffer === 'function') {
+  const getLength = byteLengthGetter(SharedArrayBuffer);
+  BUFFER_LENGTH.set('[object SharedArrayBuffer]', getLength);
+}
+
+// Zero-copy bytes of any binary data, null for anything else
+const toBytes = (data) => {
+  if (typeof data !== 'object' || data === null) return null;
+  if (isUint8Array(data)) return data;
+  try {
+    if (ArrayBuffer.isView(data)) {
+      return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    }
+    const tag = Object.prototype.toString.call(data);
+    const getLength = BUFFER_LENGTH.get(tag);
+    if (getLength === undefined) return null;
+    getLength.call(data);
+    return new Uint8Array(data);
+  } catch {
+    return null;
+  }
+};
+
 // array.js
 
 const sample = (array, random = Math.random) => {
@@ -3698,6 +3728,7 @@ export {
   bytesToBase64url,
   base64urlToBytes,
   concatBytes,
+  toBytes,
   sample,
   shuffle,
   projection,
