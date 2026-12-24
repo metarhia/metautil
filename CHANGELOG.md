@@ -124,6 +124,9 @@ different reason:
   passes, with a configurable interval and `AbortSignal` support
 - Added `untilAborted`: settle like a promise or reject with `signal.reason`
   as soon as an optional `AbortSignal` aborts, without leaking the listener
+- Added `anySignal`: combine optional abort signals, returning `undefined`
+  for none and the signal itself for one; falls back to `AbortController`
+  on runtimes without `AbortSignal.any`
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 

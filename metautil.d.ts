@@ -34,6 +34,10 @@ export function untilAborted<T>(
   signal?: AbortSignal | null,
 ): Promise<Awaited<T>>;
 
+export function anySignal(
+  ...signals: Array<AbortSignal | null | undefined>
+): AbortSignal | undefined;
+
 export interface LimitControl<Args extends unknown[] = unknown[]> {
   fn: (...args: Args) => void;
   cancel: () => void;

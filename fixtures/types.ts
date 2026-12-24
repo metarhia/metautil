@@ -1,5 +1,6 @@
 import {
   chunksOf,
+  anySignal,
   collect,
   Emitter,
   KeyedSemaphore,
@@ -84,6 +85,8 @@ const flag: Promise<true> = until(() => ee.listenerCount('name') > 0, 1000);
 const polled: Promise<string> = until(() => '', 0, { signal: ac.signal });
 const guarded: Promise<string> = untilAborted(name, ac.signal);
 const plain: Promise<number> = untilAborted(1, null);
+const either: AbortSignal | undefined = anySignal(ac.signal, null, undefined);
+const guardedByEither: Promise<string> = untilAborted(name, either);
 const control = throttle((value: string) => ee.emit('name', value), 10);
 control.fn('ok');
 
@@ -134,6 +137,10 @@ until(lookup);
 until(lookup, 1000, 5);
 // @ts-expect-error a duration is not a signal
 untilAborted(name, 1000);
+// @ts-expect-error a controller is not a signal
+anySignal(ac);
+// @ts-expect-error the result may be undefined
+const required: AbortSignal = anySignal(ac.signal);
 // @ts-expect-error the payload is required
 ee.emit('name');
 // @ts-expect-error the wrapper keeps the original argument types

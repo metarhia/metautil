@@ -9,7 +9,7 @@ const assert = require('node:assert');
 const { trackTimers } = require('../fixtures/timers.js');
 const metautil = require('..');
 const { toBool, timeout, delay, timeoutify, until } = metautil;
-const { untilAborted } = metautil;
+const { untilAborted, anySignal } = metautil;
 const { throttle, debounce } = metautil;
 
 test('Async: toBool', async () => {
@@ -913,4 +913,195 @@ test('Async: an invalid signal gives a single rejection', async (t) => {
   await turn();
   assert.strictEqual(unhandled.length, 0);
   assert.strictEqual(timers.size, 0);
+});
+
+const withoutNativeAny = (fn) => {
+  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
+  AbortSignal.any = undefined;
+  try {
+    return fn();
+  } finally {
+    if (descriptor) Object.defineProperty(AbortSignal, 'any', descriptor);
+    else delete AbortSignal.any;
+  }
+};
+
+const listeners = (signal) => getEventListeners(signal, 'abort').length;
+
+// The same contract holds with and without the native AbortSignal.any.
+const checkCombinedSignal = () => {
+  const first = new AbortController();
+  const second = new AbortController();
+  const signal = anySignal(first.signal, null, second.signal, first.signal);
+  assert.ok(signal instanceof AbortSignal);
+  assert.notStrictEqual(signal, first.signal);
+  assert.notStrictEqual(signal, second.signal);
+  assert.strictEqual(signal.aborted, false);
+  let events = 0;
+  signal.addEventListener('abort', () => void events++);
+  const reason = new Error('Second stopped');
+  second.abort(reason);
+  assert.strictEqual(signal.aborted, true);
+  assert.strictEqual(signal.reason, reason);
+  assert.strictEqual(events, 1);
+  assert.strictEqual(first.signal.aborted, false);
+  first.abort(new Error('First stopped later'));
+  assert.strictEqual(signal.reason, reason);
+  assert.strictEqual(events, 1);
+
+  const byDefault = new AbortController();
+  const other = new AbortController();
+  const third = new AbortController();
+  const triple = anySignal(other.signal, byDefault.signal, third.signal);
+  byDefault.abort();
+  assert.strictEqual(triple.aborted, true);
+  assert.strictEqual(triple.reason, byDefault.signal.reason);
+  assert.strictEqual(triple.reason.name, 'AbortError');
+
+  const earlier = new Error('Earlier argument');
+  const later = new Error('Later argument');
+  const pending = new AbortController();
+  const aborted = anySignal(
+    pending.signal,
+    AbortSignal.abort(earlier),
+    AbortSignal.abort(later),
+  );
+  assert.notStrictEqual(aborted, pending.signal);
+  assert.strictEqual(aborted.aborted, true);
+  assert.strictEqual(aborted.reason, earlier);
+  assert.strictEqual(listeners(pending.signal), 0);
+};
+
+test('Async: anySignal returns undefined without signals', () => {
+  assert.strictEqual(anySignal(), undefined);
+  assert.strictEqual(anySignal(null), undefined);
+  assert.strictEqual(anySignal(undefined), undefined);
+  assert.strictEqual(anySignal(null, undefined, null), undefined);
+});
+
+test('Async: anySignal returns a single signal itself', (t) => {
+  const { signal } = new AbortController();
+  const aborted = AbortSignal.abort(new Error('Stopped'));
+  const calls = [];
+  if (typeof AbortSignal.any === 'function') {
+    t.mock.method(AbortSignal, 'any', (signals) => void calls.push(signals));
+  }
+  assert.strictEqual(anySignal(signal), signal);
+  assert.strictEqual(anySignal(null, signal, undefined), signal);
+  assert.strictEqual(anySignal(undefined, null, signal), signal);
+  assert.strictEqual(anySignal(aborted), aborted);
+  assert.strictEqual(anySignal(signal, signal), signal);
+  assert.strictEqual(
+    anySignal(signal, null, signal, undefined, signal),
+    signal,
+  );
+  assert.strictEqual(listeners(signal), 0);
+  assert.deepStrictEqual(calls, []);
+});
+
+test('Async: anySignal aborts with the first reason', () => {
+  checkCombinedSignal();
+});
+
+test('Async: anySignal uses the native AbortSignal.any', (t) => {
+  if (typeof AbortSignal.any !== 'function') return void t.skip('No native');
+  const first = new AbortController();
+  const second = new AbortController();
+  const any = t.mock.method(AbortSignal, 'any');
+  const signal = anySignal(first.signal, second.signal, null, first.signal);
+  assert.strictEqual(any.mock.callCount(), 1);
+  const [sources] = any.mock.calls[0].arguments;
+  assert.deepStrictEqual(sources, [first.signal, second.signal]);
+  assert.strictEqual(signal, any.mock.calls[0].result);
+  assert.strictEqual(listeners(first.signal), 0);
+  assert.strictEqual(listeners(second.signal), 0);
+});
+
+test('Async: anySignal rejects values that are not signals', () => {
+  const { signal } = new AbortController();
+  const junk = [{}, 'signal', 0, false, '', new AbortController(), () => {}];
+  junk.push(countSignal(), new EventTarget());
+  for (const value of junk) {
+    const expected = { name: 'TypeError', message: /must be an AbortSignal/ };
+    assert.throws(() => anySignal(value), expected);
+    assert.throws(() => anySignal(signal, value), expected);
+    assert.throws(() => anySignal(null, signal, signal, value), expected);
+    assert.throws(() => withoutNativeAny(() => anySignal(value)), expected);
+  }
+  assert.strictEqual(listeners(signal), 0);
+});
+
+test('Async: anySignal fallback without AbortSignal.any', () => {
+  const native = AbortSignal.any;
+  withoutNativeAny(() => {
+    assert.strictEqual(AbortSignal.any, undefined);
+    checkCombinedSignal();
+    const { signal } = new AbortController();
+    assert.strictEqual(anySignal(), undefined);
+    assert.strictEqual(anySignal(null, signal, signal), signal);
+  });
+  assert.strictEqual(AbortSignal.any, native);
+});
+
+test('Async: anySignal fallback removes its listeners', () => {
+  withoutNativeAny(() => {
+    const winner = new AbortController();
+    const loser = new AbortController();
+    const idle = new AbortController();
+    const signal = anySignal(loser.signal, winner.signal, idle.signal);
+    assert.strictEqual(listeners(loser.signal), 1);
+    assert.strictEqual(listeners(winner.signal), 1);
+    assert.strictEqual(listeners(idle.signal), 1);
+    const reason = new Error('Stopped');
+    winner.abort(reason);
+    assert.strictEqual(signal.reason, reason);
+    assert.strictEqual(listeners(loser.signal), 0);
+    assert.strictEqual(listeners(winner.signal), 0);
+    assert.strictEqual(listeners(idle.signal), 0);
+    loser.abort(new Error('Too late'));
+    assert.strictEqual(signal.reason, reason);
+
+    const live = new AbortController();
+    const dead = AbortSignal.abort(reason);
+    const aborted = anySignal(live.signal, dead);
+    assert.strictEqual(aborted.reason, reason);
+    assert.strictEqual(listeners(live.signal), 0);
+  });
+});
+
+test('Async: anySignal keeps its sources from being collected', () => {
+  const fixture = path.join(__dirname, '../fixtures/any-signal-gc.js');
+  const result = spawnSync(process.execPath, ['--expose-gc', fixture], {
+    encoding: 'utf8',
+  });
+  assert.strictEqual(result.stderr, '');
+  assert.strictEqual(result.stdout, 'ok\n');
+  assert.strictEqual(result.status, 0);
+});
+
+test('Async: untilAborted releases the sources of a signal', async () => {
+  const first = new AbortController();
+  const second = new AbortController();
+  const signal = anySignal(first.signal, second.signal);
+  assert.strictEqual(await untilAborted('value', signal), 'value');
+  assert.strictEqual(listeners(first.signal), 0);
+  const pending = untilAborted(new Promise(() => {}), signal);
+  second.abort();
+  await assert.rejects(pending, (error) => error === second.signal.reason);
+  assert.strictEqual(listeners(signal), 0);
+  assert.strictEqual(listeners(first.signal), 0);
+  assert.strictEqual(listeners(second.signal), 0);
+});
+
+test('Async: anySignal works with untilAborted and delay', async () => {
+  const first = new AbortController();
+  const second = new AbortController();
+  const signal = anySignal(first.signal, second.signal);
+  const reason = new Error('Stopped');
+  const task = untilAborted(new Promise(() => {}), signal);
+  const sleeping = delay(1000, signal);
+  first.abort(reason);
+  await assert.rejects(task, (error) => error === reason);
+  await assert.rejects(sleeping, (error) => error === reason);
+  assert.strictEqual(await untilAborted('value', anySignal(null)), 'value');
 });

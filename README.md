@@ -21,6 +21,10 @@
 - `untilAborted` races the input against the signal. An abort does not cancel
   or stop the original promise, so pass the signal to the operation as well
   when it accepts one. A rejection that arrives after the abort is ignored.
+- `anySignal` uses `AbortSignal.any` when the runtime has it. Without it (for
+  example Node.js 18.0–18.16) the combined signal listens to every source
+  until one of them aborts, so a long-lived source keeps each combined signal
+  made from it alive until then.
 - `until` checks the deadline and the signal between probes and never runs
   two probes at once. A pending async probe is not interrupted: the wrapper
   settles when that probe does, and an abort then wins over its value.
@@ -73,6 +77,15 @@ classes.
   - Settles like `task`, or rejects with `signal.reason` as soon as `signal`
     aborts; at once when it is already aborted
   - Without a signal returns `Promise.resolve(task)`; does not cancel `task`
+- `anySignal(...signals: Array<AbortSignal | null | undefined>): AbortSignal | undefined`
+  - Skips `null`, `undefined` and repeated signals; returns `undefined` when
+    none is left and the signal itself, without a new one, when one is left
+  - For two or more returns a signal that aborts with the `reason` of the
+    first one to abort; already aborted when one of them is, with the reason
+    of the first aborted argument
+  - Throws `TypeError` for any other value
+  - Keeps its sources alive, so an inline `AbortSignal.timeout(msec)` works
+    as a deadline
 - `throttle(fn: (...args: Array<unknown>) => unknown, msec: number): LimitControl`
   - At most once per `msec`: leading call, trailing with latest args
 - `debounce(fn: Function, msec: number): LimitControl`
@@ -83,6 +96,7 @@ classes.
   - `flush()` — invoke pending args now (no-op if idle)
 
 ```js
+const signal = anySignal(options.signal, lease.signal);
 const chunk = await untilAborted(reader.read(), signal);
 ```
 

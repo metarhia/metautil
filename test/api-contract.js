@@ -30,6 +30,7 @@ const EXPORTS = [
   'TokenBucket',
   'Trie',
   'UnrolledList',
+  'anySignal',
   'between',
   'bytesToSize',
   'chunksOf',
