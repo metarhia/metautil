@@ -236,6 +236,31 @@ export function partitionPoint<T>(
 ): number;
 export function chunksOf<T>(list: readonly T[], size: number): T[][];
 
+// Submodule: bounded
+
+export function trimOldest<K, V>(
+  collection: Map<K, V>,
+  capacity: number,
+  onEvict?: (key: K, value: V) => void,
+): void;
+export function trimOldest<T>(
+  collection: Set<T>,
+  capacity: number,
+  onEvict?: (value: T, same: T) => void,
+): void;
+export function trimOldest<K, V>(
+  collection: Map<K, V> | Set<K>,
+  capacity: number,
+  onEvict?: (key: K, value: K | V) => void,
+): void;
+export function remember<K, V>(
+  map: Map<K, V>,
+  key: K,
+  value: V,
+  capacity: number,
+  onEvict?: (key: K, value: V) => void,
+): V;
+
 // Submodule: semaphore
 
 export interface SemaphoreOptions {

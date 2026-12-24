@@ -114,6 +114,9 @@ different reason:
 - Added `partitionPoint`: binary search for the boundary of a partitioned
   (sorted) array-like
 - Added `chunksOf`: split an array into consecutive parts of a fixed size
+- Added `trimOldest` and `remember`: bound a `Map` or `Set` used as a FIFO
+  or LRU cache by evicting the oldest entries, with an optional callback
+  for each evicted entry
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 

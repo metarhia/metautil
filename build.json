@@ -4,6 +4,7 @@
     "strings.js",
     "keys.js",
     "array.js",
+    "bounded.js",
     "timers.js",
     "async.js",
     "datetime.js",

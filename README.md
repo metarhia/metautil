@@ -30,6 +30,8 @@
   message authentication code. Tokens shorter than that checksum are `false`.
 - `Semaphore.leave()` throws `Semaphore over-release` when no permit is held
   and nobody is waiting. `timeout: 0` waits indefinitely.
+- `trimOldest` and `remember` make one pass over the entries. When `onEvict`
+  puts entries back, the collection can stay above its capacity.
 - `collect` with duplicate key names throws `TypeError`. An own `undefined`
   value counts as present.
 - `ipToInt` returns `NaN` unless the string is exactly four decimal octets in
@@ -1109,6 +1111,63 @@ chunksOf([1, 2, 3, 4, 5], 2); // [[1, 2], [3, 4], [5]]
 for (const batch of chunksOf(ids, 64)) {
   await Promise.all(batch.map(load));
 }
+```
+
+## Bounded collections
+
+A `Map` or a `Set` iterates in insertion order, so it is a bounded FIFO or
+LRU cache once its oldest entries are evicted. These functions work on the
+caller's own collection instead of a cache class: the reads, the eviction
+policy and the collection type stay with the caller.
+
+- `trimOldest(collection: Map | Set, capacity: number, onEvict?): void`
+  deletes the oldest entries until `collection.size <= capacity`.
+- `remember<K, V>(map: Map<K, V>, key: K, value: V, capacity: number, onEvict?): V`
+  stores `value` as the newest entry (an existing key moves to the end),
+  evicts the oldest entries above `capacity` and returns `value`. With
+  `capacity` `0` nothing is kept.
+- `onEvict(key, value): void` is called for each evicted entry, the oldest
+  first, after the entry is removed; for a `Set` both arguments are the
+  value. Use it to release what an entry holds or to delete the entry from
+  other indexes. It may change the collection, also delete the same key
+  again or put the entry back to keep it. One call visits at most as many
+  entries as the collection had, so it always ends, and the collection stays
+  above `capacity` when too many entries are put back. The pass includes the
+  entry that `remember` has just stored: it is evicted when all older ones
+  are put back. A value that `remember` replaces under its own key is not
+  evicted, so refreshing an entry does not call it. An error it throws
+  propagates: that entry is already removed, later entries stay until the
+  next call.
+
+`capacity` is a non-negative safe integer or `Infinity`. Any other value
+throws `TypeError` before the collection is changed: `size > NaN` is always
+false, so a miscalculated capacity would silently remove the bound.
+`Set.add` and `Map.set` do not move an existing entry: only `remember`
+refreshes its position.
+
+```js
+const CAPACITY = 1000;
+const cache = new Map();
+
+// FIFO: the entry inserted first is evicted first
+cache.set(key, value);
+trimOldest(cache, CAPACITY);
+
+// LRU: a write and a hit make the entry the newest
+remember(cache, key, value, CAPACITY);
+const read = (key) => {
+  const value = cache.get(key);
+  if (value !== undefined) remember(cache, key, value, CAPACITY);
+  return value;
+};
+
+// Bounded Set of the latest ids
+const seen = new Set();
+seen.add(id);
+trimOldest(seen, CAPACITY);
+
+// Release what an evicted entry holds
+remember(handles, path, handle, CAPACITY, (path, handle) => handle.close());
 ```
 
 ## Class `Semaphore`
