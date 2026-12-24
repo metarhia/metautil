@@ -32,6 +32,7 @@ const EXPORTS = [
   'UnrolledList',
   'between',
   'bytesToSize',
+  'chunksOf',
   'collect',
   'cons',
   'crcToken',

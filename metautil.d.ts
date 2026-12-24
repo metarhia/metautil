@@ -234,6 +234,7 @@ export function partitionPoint<T>(
   list: ArrayLike<T>,
   isBefore: (item: T) => unknown,
 ): number;
+export function chunksOf<T>(list: readonly T[], size: number): T[][];
 
 // Submodule: semaphore
 

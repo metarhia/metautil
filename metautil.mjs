@@ -157,6 +157,18 @@ const partitionPoint = (list, isBefore) => {
   return low;
 };
 
+const chunksOf = (list, size) => {
+  if (!Array.isArray(list)) throw new TypeError('List must be an array');
+  if (!Number.isSafeInteger(size) || size < 1) {
+    throw new TypeError('Chunk size must be a positive safe integer');
+  }
+  const chunks = [];
+  for (let i = 0; i < list.length; i += size) {
+    chunks.push(list.slice(i, i + size));
+  }
+  return chunks;
+};
+
 // timers.js
 
 // Larger delays overflow the signed 32-bit timer range in Node and browsers.
@@ -3408,6 +3420,7 @@ export {
   shuffle,
   projection,
   partitionPoint,
+  chunksOf,
   toBool,
   timeout,
   delay,

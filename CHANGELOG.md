@@ -113,6 +113,7 @@ different reason:
   `take(cost, now)` and an injectable clock, without timers
 - Added `partitionPoint`: binary search for the boundary of a partitioned
   (sorted) array-like
+- Added `chunksOf`: split an array into consecutive parts of a fixed size
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 

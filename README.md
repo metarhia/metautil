@@ -1096,6 +1096,21 @@ sorted.splice(index, 0, 5); // [1, 3, 3, 5, 7], still sorted
 A `lowerBound(list, test)` that returns the first index where `test` holds
 is `partitionPoint(list, (item) => !test(item))`.
 
+### `chunksOf<T>(list: ReadonlyArray<T>, size: number): Array<Array<T>>`
+
+Splits an array into consecutive parts of `size` items; the last part holds
+the remainder. An empty array gives `[]`, there are no empty parts. The parts
+are new arrays (shallow copies) and the input is not changed. Throws
+`TypeError` unless `list` is an array and `size` is a positive safe integer:
+copy other collections first, for example `chunksOf([...set], 64)`.
+
+```js
+chunksOf([1, 2, 3, 4, 5], 2); // [[1, 2], [3, 4], [5]]
+for (const batch of chunksOf(ids, 64)) {
+  await Promise.all(batch.map(load));
+}
+```
+
 ## Class `Semaphore`
 
 Limit the number of concurrent operations with `run(fn, signal?)`. It

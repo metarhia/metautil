@@ -249,3 +249,99 @@ test('Array: partitionPoint does not modify the list', () => {
   );
   assert.deepEqual(list, [1, 2, 3]);
 });
+
+const { chunksOf } = metautil;
+
+test('Array: chunksOf splits an exact multiple into equal parts', () => {
+  assert.deepEqual(chunksOf([1, 2, 3, 4, 5, 6], 2), [
+    [1, 2],
+    [3, 4],
+    [5, 6],
+  ]);
+  assert.deepEqual(chunksOf([1, 2, 3, 4, 5, 6], 3), [
+    [1, 2, 3],
+    [4, 5, 6],
+  ]);
+  assert.deepEqual(chunksOf([1, 2, 3], 3), [[1, 2, 3]]);
+});
+
+test('Array: chunksOf leaves the remainder in a shorter last part', () => {
+  assert.deepEqual(chunksOf([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
+  assert.deepEqual(chunksOf([1, 2, 3, 4, 5], 4), [[1, 2, 3, 4], [5]]);
+});
+
+test('Array: chunksOf with a size above the length gives one part', () => {
+  assert.deepEqual(chunksOf([1, 2, 3], 4), [[1, 2, 3]]);
+  assert.deepEqual(chunksOf(['a'], Number.MAX_SAFE_INTEGER), [['a']]);
+});
+
+test('Array: chunksOf with size 1 wraps every item', () => {
+  assert.deepEqual(chunksOf(['a', 'b', 'c'], 1), [['a'], ['b'], ['c']]);
+});
+
+test('Array: chunksOf of an empty array is empty', () => {
+  assert.deepEqual(chunksOf([], 1), []);
+  assert.deepEqual(chunksOf([], 3), []);
+});
+
+test('Array: chunksOf never returns an empty part', () => {
+  for (let length = 0; length <= 12; length++) {
+    const list = Array.from({ length }, (_, i) => i);
+    for (let size = 1; size <= 14; size++) {
+      const chunks = chunksOf(list, size);
+      assert.equal(chunks.length, Math.ceil(length / size));
+      for (let i = 0; i < chunks.length; i++) {
+        const expected = i < chunks.length - 1 ? size : length - i * size;
+        assert.equal(chunks[i].length, expected);
+        assert.ok(chunks[i].length > 0);
+      }
+      assert.deepEqual(chunks.flat(), list);
+    }
+  }
+});
+
+test('Array: chunksOf does not change the input and copies the parts', () => {
+  const first = { id: 1 };
+  const list = Object.freeze([first, { id: 2 }, { id: 3 }]);
+  const chunks = chunksOf(list, 5);
+  assert.deepEqual(list, [{ id: 1 }, { id: 2 }, { id: 3 }]);
+  assert.notEqual(chunks[0], list);
+  assert.equal(chunks[0][0], first);
+  const source = [1, 2, 3];
+  const [head, tail] = chunksOf(source, 2);
+  head.push(9);
+  tail.length = 0;
+  assert.deepEqual(source, [1, 2, 3]);
+});
+
+test('Array: chunksOf keeps holes and undefined items in place', () => {
+  // eslint-disable-next-line no-sparse-arrays
+  const chunks = chunksOf([undefined, , null, 0], 3);
+  assert.equal(chunks.length, 2);
+  assert.equal(chunks[0].length, 3);
+  assert.deepEqual(chunks[1], [0]);
+  assert.equal(chunks[0][2], null);
+});
+
+test('Array: chunksOf rejects an invalid size', () => {
+  const sizes = [0, -1, 1.5, NaN, Infinity, -Infinity, '2', 2n, null, {}];
+  sizes.push(undefined, Number.MAX_SAFE_INTEGER + 1, [2], true);
+  for (const size of sizes) {
+    assert.throws(() => chunksOf([1, 2, 3], size), {
+      name: 'TypeError',
+      message: 'Chunk size must be a positive safe integer',
+    });
+    assert.throws(() => chunksOf([], size), TypeError);
+  }
+});
+
+test('Array: chunksOf rejects lists that are not arrays', () => {
+  const lists = [new Uint8Array(4), Buffer.alloc(4), 'abcd', new Set([1])];
+  lists.push({ length: 2, 0: 'a', 1: 'b' }, [1, 2].values(), null, undefined);
+  for (const list of lists) {
+    assert.throws(() => chunksOf(list, 2), {
+      name: 'TypeError',
+      message: 'List must be an array',
+    });
+  }
+});
