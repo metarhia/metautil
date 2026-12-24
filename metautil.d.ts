@@ -254,6 +254,35 @@ export class Semaphore {
   run<R>(fn: () => R, signal?: AbortSignal): Promise<Awaited<R>>;
 }
 
+export type KeyedSemaphoreEntry = Pick<
+  Semaphore,
+  'concurrency' | 'size' | 'timeout' | 'counter' | 'pending' | 'empty'
+>;
+
+export class KeyedSemaphore<K = unknown> {
+  constructor(options?: SemaphoreOptions);
+  readonly count: number;
+  get(key: K): KeyedSemaphoreEntry | undefined;
+  take(
+    key: K,
+    signal?: AbortSignal,
+    options?: SemaphoreOptions,
+  ): Promise<void> | null;
+  enter(
+    key: K,
+    signal?: AbortSignal,
+    options?: SemaphoreOptions,
+  ): Promise<void>;
+  cancelPending(reason?: unknown): void;
+  leave(key: K): void;
+  run<R>(
+    key: K,
+    fn: () => R,
+    signal?: AbortSignal,
+    options?: SemaphoreOptions,
+  ): Promise<Awaited<R>>;
+}
+
 // Submodule: strings
 
 export function replace(str: string, substr: string, newstr: string): string;

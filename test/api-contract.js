@@ -17,6 +17,7 @@ const EXPORTS = [
   'DomainError',
   'Emitter',
   'Error',
+  'KeyedSemaphore',
   'Lease',
   'List',
   'ListNode',

@@ -21,6 +21,7 @@
 - `Pool.run(fn, signal?)` and `Semaphore.run(fn, signal?)` release resources
   after synchronous or asynchronous work. The signal also works with manual
   `capture` and `enter`. Both queues support constant-time cancellation.
+  A queued task does not start when its signal aborts before it is run.
 - Replace `semaphore.queue.length` with `semaphore.pending`. The queue is
   private and the semaphore's configuration and counters are read-only.
   `Pool.pending` reports the same metric for resource requests.
@@ -105,6 +106,9 @@ different reason:
 - Removed unreachable checks in `Pool` release
 - Made `httpApiCall` tests local; live API tests opt-in: `METAUTIL_LIVE_TESTS`
 - Removed tests that asserted nothing or duplicated other tests
+- Added `KeyedSemaphore`: a `Semaphore` per key, created on first use and
+  forgotten when the key has no holders, with default options for all keys
+  and optional options per key
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 

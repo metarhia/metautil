@@ -1116,14 +1116,88 @@ try {
 ```
 
 All three acquisition methods reject a cancelled wait with `signal.reason`.
-`run` starts the callback immediately when a slot is free. To limit how long
-a caller waits for a response, use `timeoutify(semaphore.run(work), ms)`.
-The slot stays occupied until `work` settles. Pass the signal into the work
-itself if it supports cancellation.
+`run` starts the callback immediately when a slot is free and never starts
+it after a cancelled wait. To limit how long a caller waits for a response,
+use `timeoutify(semaphore.run(work), ms)`. The slot stays occupied until
+`work` settles. Pass the signal into the work itself if it supports
+cancellation.
 
 If a project's zero timeout means immediate refusal, configure
 `size: timeout === 0 ? 0 : size`. During shutdown, stop new submissions
 in the application before calling `cancelPending`.
+
+## Class `KeyedSemaphore`
+
+A `Semaphore` per key. Every key has its own slots and queue, so keys never
+wait for each other. All keys share the options of the constructor unless a
+call passes options for its key. A key is tracked only while one of its
+slots is taken: an idle key leaves nothing behind.
+
+Run the tasks of one key one at a time, in call order. A failed task does
+not stop the next one:
+
+```js
+const chats = new KeyedSemaphore({
+  concurrency: 1,
+  size: Number.MAX_SAFE_INTEGER,
+});
+const save = (chatId, message) =>
+  chats.run(chatId, () => storage.append(chatId, message));
+```
+
+Refuse work above a limit per key. The default `size` of `0` does not queue:
+
+```js
+const transfers = new KeyedSemaphore({ concurrency: 4 });
+try {
+  await transfers.run(token, () => upload(stream));
+} catch (error) {
+  // 'Semaphore queue is full' for the fifth concurrent upload of a token
+}
+```
+
+Keep the queues of many names in one instance, each name with its own
+options. A name that changes its options keeps the old limit until it is
+idle, with no call running or waiting. Under steady load that may never
+happen:
+
+```js
+const queues = new KeyedSemaphore();
+const call = (name, options, handler, signal) =>
+  queues.run(name, handler, signal, options);
+await call('chat/send', { concurrency: 10, size: 100, timeout: 5000 }, send);
+```
+
+- `constructor(options?)` takes the options of `Semaphore`,
+  `{ concurrency, size = 0, timeout = 0 }`, as the default for every key.
+  Invalid options throw a `TypeError` here. Without them every new key needs
+  its own options.
+- `take(key, signal?, options?)`, `enter(key, signal?, options?)`,
+  `leave(key)` and `run(key, fn, signal?, options?)` work like the
+  `Semaphore` methods for the slots of that key. Keys are compared like `Map`
+  keys and can be any value.
+- `options` are the `Semaphore` options of that key. They apply when the key
+  starts being tracked and replace the default as a whole, without merging.
+  A tracked key keeps the options it started with: `options` passed for it
+  are ignored and not checked until the key is idle again. Invalid options
+  for a new key, or no options at all, throw a `TypeError` and the key stays
+  untracked. Pass `undefined` for `signal` to give options without a signal.
+- `leave(key)` forgets the key when its last slot is returned. It throws
+  `Semaphore over-release` for a key that holds no slot.
+- `cancelPending(reason?)` rejects everyone waiting for any key. Taken slots
+  stay taken until `leave`.
+- `get(key)` returns the `Semaphore` of a tracked key or `undefined`. Read
+  `counter`, `pending` and `empty` from it, and `concurrency`, `size` and
+  `timeout` for the options in force. Acquire and release only through the
+  keyed methods.
+- `count` is the number of tracked keys. It returns to `0` when every slot
+  is returned.
+
+A waiter that times out or is cancelled keeps the key tracked while others
+hold its slots. `run` checks the signal again after the wait, so a cancelled
+task does not start even when its slot is released in the same turn. A call
+refused for an idle key, such as one with an already aborted signal, does
+not start tracking it.
 
 ## Strings utilities
 
