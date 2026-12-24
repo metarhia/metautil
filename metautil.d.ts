@@ -230,6 +230,46 @@ export function projection<T extends object, K extends string>(
   source: T,
   fields: readonly K[],
 ): Pick<T, K & keyof T>;
+export function partitionPoint<T>(
+  list: ArrayLike<T>,
+  isBefore: (item: T) => unknown,
+): number;
+export function chunksOf<T>(list: readonly T[], size: number): T[][];
+
+// Submodule: bounded
+
+export function trimOldest<K, V>(
+  collection: Map<K, V>,
+  capacity: number,
+  onEvict?: (key: K, value: V) => void,
+): void;
+export function trimOldest<T>(
+  collection: Set<T>,
+  capacity: number,
+  onEvict?: (value: T, same: T) => void,
+): void;
+export function trimOldest<K, V>(
+  collection: Map<K, V> | Set<K>,
+  capacity: number,
+  onEvict?: (key: K, value: K | V) => void,
+): void;
+export function remember<K, V>(
+  map: Map<K, V>,
+  key: K,
+  value: V,
+  capacity: number,
+  onEvict?: (key: K, value: V) => void,
+): V;
+
+// Submodule: numbers
+
+// The optional tag keeps `number` in the false branch: a number can be out
+// of range
+export function isIntegerInRange(
+  value: unknown,
+  min?: number,
+  max?: number,
+): value is number & { readonly __integer?: never };
 
 // Submodule: semaphore
 

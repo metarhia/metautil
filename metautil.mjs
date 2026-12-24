@@ -145,6 +145,87 @@ const projection = (source, fields) => {
   return result;
 };
 
+// The list must be partitioned: every item that is before comes first
+const partitionPoint = (list, isBefore) => {
+  let low = 0;
+  let high = list.length;
+  while (low < high) {
+    const middle = low + ((high - low) >>> 1);
+    if (isBefore(list[middle])) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+};
+
+const chunksOf = (list, size) => {
+  if (!Array.isArray(list)) throw new TypeError('List must be an array');
+  if (!Number.isSafeInteger(size) || size < 1) {
+    throw new TypeError('Chunk size must be a positive safe integer');
+  }
+  const chunks = [];
+  for (let i = 0; i < list.length; i += size) {
+    chunks.push(list.slice(i, i + size));
+  }
+  return chunks;
+};
+
+// bounded.js
+
+const BOUNDED_CAPACITY_ERROR =
+  'Capacity must be a non-negative safe integer or Infinity';
+
+// `size > NaN` is always false: an invalid capacity would evict nothing
+const checkBounded = (collection, capacity, onEvict) => {
+  if (typeof collection?.size !== 'number') {
+    throw new TypeError('Collection must be a Map or a Set');
+  }
+  if (onEvict !== undefined && typeof onEvict !== 'function') {
+    throw new TypeError('Eviction callback must be a function');
+  }
+  if (capacity === Infinity) return;
+  if (!Number.isSafeInteger(capacity) || capacity < 0) {
+    throw new TypeError(BOUNDED_CAPACITY_ERROR);
+  }
+};
+
+// Map and Set iterate in insertion order and their iterators stay valid
+// while entries are deleted, also by the callback. It gets an entry that
+// is already removed, so it can delete it again or release what it held.
+// One pass over the initial number of entries: a callback that puts entries
+// back leaves the collection above capacity instead of looping forever
+const evictOldest = (collection, capacity, onEvict) => {
+  if (collection.size <= capacity) return;
+  let left = collection.size;
+  for (const entry of collection.entries()) {
+    if (collection.size <= capacity || left-- === 0) return;
+    const isEvicted = collection.delete(entry[0]);
+    if (isEvicted && onEvict) onEvict(entry[0], entry[1]);
+  }
+};
+
+const trimOldest = (collection, capacity, onEvict) => {
+  checkBounded(collection, capacity, onEvict);
+  evictOldest(collection, capacity, onEvict);
+};
+
+// A value replaced under its own key is not evicted
+const remember = (map, key, value, capacity, onEvict) => {
+  checkBounded(map, capacity, onEvict);
+  map.delete(key);
+  map.set(key, value);
+  evictOldest(map, capacity, onEvict);
+  return value;
+};
+
+// numbers.js
+
+const isIntegerInRange = (value, min = 0, max = Number.MAX_SAFE_INTEGER) =>
+  Number.isSafeInteger(value) &&
+  typeof min === 'number' &&
+  typeof max === 'number' &&
+  value >= min &&
+  value <= max;
+
 // timers.js
 
 // Larger delays overflow the signed 32-bit timer range in Node and browsers.
@@ -3399,6 +3480,11 @@ export {
   sample,
   shuffle,
   projection,
+  partitionPoint,
+  chunksOf,
+  trimOldest,
+  remember,
+  isIntegerInRange,
   toBool,
   timeout,
   delay,

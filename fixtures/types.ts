@@ -1,13 +1,18 @@
 import {
+  chunksOf,
   collect,
   Emitter,
   KeyedSemaphore,
+  isIntegerInRange,
   List,
+  partitionPoint,
   Pool,
+  remember,
   Semaphore,
   throttle,
   timeoutify,
   TokenBucket,
+  trimOldest,
   UnrolledList,
 } from '..';
 
@@ -79,6 +84,42 @@ const list = List.of(...values);
 const total: number = list.reduce((acc, n) => acc + n);
 const smallest: number | undefined = list.min();
 
+const sorted = [1, 3, 3, 7];
+const lower: number = partitionPoint(sorted, (item) => item < 3);
+const bytes = new Uint8Array([1, 2, 3]);
+const upper: number = partitionPoint(bytes, (byte) => byte <= 2);
+const frozen: readonly string[] = ['a', 'b', 'c'];
+const pages: string[][] = chunksOf(frozen, 2);
+const cache = new Map<string, number>();
+const cached: number = remember(cache, 'a', 1, 100);
+trimOldest(cache, 10);
+trimOldest(new Set<string>(), Infinity);
+trimOldest(cache, 10, (key: string, value: number) => void [key, value]);
+trimOldest(new Set<string>(), 10, (id: string) => void id);
+remember(cache, 'a', 1, 100, (key, value) => void value.toFixed(key.length));
+const trimAny = (collection: Map<string, number> | Set<string>) => {
+  trimOldest(collection, 10);
+  trimOldest(collection, 10, (key) => void key.length);
+};
+void trimAny;
+const input: unknown = JSON.parse('8000');
+if (isIntegerInRange(input, 1, 65535)) {
+  const port: number = input;
+  void port;
+}
+const natural: boolean = isIntegerInRange(input);
+const checkPort = (port: number): number => {
+  if (!isIntegerInRange(port, 1, 65535)) throw new Error(port.toFixed(0));
+  return port;
+};
+void checkPort;
+const readCount = (value: string | number) => {
+  if (isIntegerInRange(value, 0, 100)) return value.toFixed(0);
+  // @ts-expect-error a number out of range is still a number
+  return value.trim();
+};
+void readCount;
+
 // @ts-expect-error the payload is required
 ee.emit('name');
 // @ts-expect-error the wrapper keeps the original argument types
@@ -102,3 +143,19 @@ inferred.take(
   },
   5,
 );
+// @ts-expect-error the predicate receives a list item
+partitionPoint(sorted, (item: string) => item < 'a');
+// @ts-expect-error only arrays are split into chunks
+chunksOf(bytes, 2);
+// @ts-expect-error the chunk size is a number
+chunksOf(sorted, '2');
+// @ts-expect-error the value must match the map
+remember(cache, 'b', 'text', 100);
+// @ts-expect-error only a Map or a Set is trimmed
+trimOldest(sorted, 10);
+// @ts-expect-error the capacity is required
+remember(cache, 'c', 3);
+// @ts-expect-error the callback gets the key and the value of the map
+trimOldest(cache, 10, (key: number) => void key);
+// @ts-expect-error the bounds are numbers
+isIntegerInRange(input, '1');
