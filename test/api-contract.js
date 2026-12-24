@@ -108,6 +108,7 @@ const EXPORTS = [
   'uncons',
   'unflatObject',
   'until',
+  'untilAborted',
   'validatePassword',
   'validateToken',
 ];

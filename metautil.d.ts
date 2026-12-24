@@ -29,6 +29,11 @@ export function until<T>(
   options?: UntilOptions,
 ): Promise<Truthy<Awaited<T>>>;
 
+export function untilAborted<T>(
+  task: T | PromiseLike<T>,
+  signal?: AbortSignal | null,
+): Promise<Awaited<T>>;
+
 export interface LimitControl<Args extends unknown[] = unknown[]> {
   fn: (...args: Args) => void;
   cancel: () => void;

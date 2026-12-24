@@ -9,6 +9,7 @@ const assert = require('node:assert');
 const { trackTimers } = require('../fixtures/timers.js');
 const metautil = require('..');
 const { toBool, timeout, delay, timeoutify, until } = metautil;
+const { untilAborted } = metautil;
 const { throttle, debounce } = metautil;
 
 test('Async: toBool', async () => {
@@ -733,4 +734,183 @@ test('Async: until never overlaps slow async probes', async () => {
   assert.strictEqual(calls, 4);
   assert.strictEqual(peak, 1);
   assert.strictEqual(active, 0);
+});
+
+test('Async: untilAborted without a signal resolves the task', async () => {
+  const task = Promise.resolve('value');
+  assert.strictEqual(untilAborted(task), task);
+  assert.strictEqual(untilAborted(task, null), task);
+  assert.strictEqual(untilAborted(task, undefined), task);
+  assert.strictEqual(await untilAborted('plain'), 'plain');
+  assert.strictEqual(await untilAborted(undefined, null), undefined);
+  const sentinel = new Error('sentinel');
+  await assert.rejects(
+    untilAborted(Promise.reject(sentinel)),
+    (error) => error === sentinel,
+  );
+});
+
+test('Async: untilAborted settles like the task', async () => {
+  const { signal } = new AbortController();
+  const value = { id: 1 };
+  assert.strictEqual(await untilAborted(Promise.resolve(value), signal), value);
+  assert.strictEqual(await untilAborted(delay(1), signal), undefined);
+  const sentinel = new Error('sentinel');
+  await assert.rejects(
+    untilAborted(Promise.reject(sentinel), signal),
+    (error) => error === sentinel,
+  );
+  await assert.rejects(untilAborted(timeout(1), signal), { code: 'ETIMEOUT' });
+});
+
+test('Async: untilAborted accepts values and thenables', async () => {
+  const { signal } = new AbortController();
+  assert.strictEqual(await untilAborted(42, signal), 42);
+  assert.strictEqual(await untilAborted(null, signal), null);
+  const thenable = { then: (resolve) => void resolve('thenable') };
+  assert.strictEqual(await untilAborted(thenable, signal), 'thenable');
+  const source = {
+    get then() {
+      throw new Error('Bad source');
+    },
+  };
+  await assert.rejects(untilAborted(source, signal), /Bad source/);
+  assert.strictEqual(getEventListeners(signal, 'abort').length, 0);
+});
+
+test('Async: untilAborted rejects at once when already aborted', async () => {
+  const reason = new Error('Stopped');
+  const custom = AbortSignal.abort(reason);
+  await assert.rejects(
+    untilAborted(new Promise(() => {}), custom),
+    (error) => error === reason,
+  );
+  await assert.rejects(
+    untilAborted(Promise.resolve('value'), custom),
+    (error) => error === reason,
+  );
+  await assert.rejects(untilAborted('plain', custom), (e) => e === reason);
+
+  const byDefault = AbortSignal.abort();
+  await assert.rejects(untilAborted(new Promise(() => {}), byDefault), {
+    name: 'AbortError',
+  });
+  await assert.rejects(
+    untilAborted(Promise.resolve('value'), byDefault),
+    (error) => error === byDefault.reason,
+  );
+
+  const stub = countSignal();
+  stub.aborted = true;
+  await assert.rejects(untilAborted(Promise.resolve(1), stub), {
+    name: 'AbortError',
+  });
+  assert.strictEqual(stub.adds, 0);
+});
+
+test('Async: untilAborted rejects when the signal aborts', async () => {
+  const ac = new AbortController();
+  const reason = new Error('Stopped');
+  const pending = settlement(untilAborted(new Promise(() => {}), ac.signal));
+  await turn();
+  assert.strictEqual(pending.settled, false);
+  assert.strictEqual(getEventListeners(ac.signal, 'abort').length, 1);
+  ac.abort(reason);
+  await turn();
+  assert.strictEqual(pending.error, reason);
+  assert.strictEqual(getEventListeners(ac.signal, 'abort').length, 0);
+
+  const other = new AbortController();
+  const stopped = untilAborted(delay(1000, other.signal), other.signal);
+  other.abort();
+  await assert.rejects(stopped, (error) => error === other.signal.reason);
+  assert.strictEqual(other.signal.reason.name, 'AbortError');
+});
+
+test('Async: untilAborted removes the listener on settle', async () => {
+  const ac = new AbortController();
+  let fulfill = null;
+  const task = new Promise((resolve) => {
+    fulfill = resolve;
+  });
+  const pending = untilAborted(task, ac.signal);
+  assert.strictEqual(getEventListeners(ac.signal, 'abort').length, 1);
+  fulfill('done');
+  assert.strictEqual(await pending, 'done');
+  assert.strictEqual(getEventListeners(ac.signal, 'abort').length, 0);
+
+  const sentinel = new Error('sentinel');
+  let fail = null;
+  const failing = new Promise((resolve, reject) => {
+    fail = reject;
+  });
+  const rejected = untilAborted(failing, ac.signal);
+  assert.strictEqual(getEventListeners(ac.signal, 'abort').length, 1);
+  fail(sentinel);
+  await assert.rejects(rejected, (error) => error === sentinel);
+  assert.strictEqual(getEventListeners(ac.signal, 'abort').length, 0);
+
+  // A late abort changes nothing.
+  ac.abort();
+  assert.strictEqual(await pending, 'done');
+
+  const stub = countSignal();
+  const stubbed = untilAborted(new Promise(() => {}), stub);
+  assert.strictEqual(stub.listenerCount(), 1);
+  stub.abort();
+  await assert.rejects(stubbed, { name: 'AbortError' });
+  assert.strictEqual(stub.adds, 1);
+  assert.strictEqual(stub.listenerCount(), 0);
+});
+
+test('Async: untilAborted ignores a late task result', async () => {
+  const ac = new AbortController();
+  const reason = new Error('Stopped');
+  let fulfill = null;
+  const task = new Promise((resolve) => {
+    fulfill = resolve;
+  });
+  const pending = settlement(untilAborted(task, ac.signal));
+  ac.abort(reason);
+  fulfill('late');
+  await turn();
+  assert.strictEqual(pending.error, reason);
+  assert.strictEqual(pending.value, undefined);
+  assert.strictEqual(await task, 'late');
+});
+
+test('Async: untilAborted no unhandledRejection', () => {
+  const fixture = path.join(
+    __dirname,
+    '../fixtures/until-aborted-rejection.js',
+  );
+  const result = spawnSync(
+    process.execPath,
+    ['--unhandled-rejections=strict', fixture],
+    { encoding: 'utf8' },
+  );
+  assert.strictEqual(result.status, 0);
+  assert.strictEqual(result.stderr, '');
+});
+
+test('Async: an invalid signal gives a single rejection', async (t) => {
+  const timers = trackTimers(t);
+  const unhandled = [];
+  const onUnhandled = (error) => void unhandled.push(error);
+  process.on('unhandledRejection', onUnhandled);
+  t.after(() => process.off('unhandledRejection', onUnhandled));
+  const signal = new AbortController();
+  const expected = { name: 'TypeError', message: /addEventListener/ };
+  await assert.rejects(untilAborted(Promise.resolve(1), signal), expected);
+  const failed = Promise.reject(new Error('Task failed'));
+  await assert.rejects(untilAborted(failed, signal), expected);
+  await assert.rejects(delay(10, signal), expected);
+  await assert.rejects(timeout(10, signal), expected);
+  await assert.rejects(
+    until(() => false, 10, { signal }),
+    expected,
+  );
+  await turn();
+  assert.strictEqual(unhandled.length, 0);
+  assert.strictEqual(timers.size, 0);
 });

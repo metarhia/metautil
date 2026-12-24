@@ -18,6 +18,9 @@
 
 - `timeoutify` races the input against a timer. Settling the wrapper does not
   cancel or stop the original promise.
+- `untilAborted` races the input against the signal. An abort does not cancel
+  or stop the original promise, so pass the signal to the operation as well
+  when it accepts one. A rejection that arrives after the abort is ignored.
 - `until` checks the deadline and the signal between probes and never runs
   two probes at once. A pending async probe is not interrupted: the wrapper
   settles when that probe does, and an abort then wins over its value.
@@ -66,6 +69,10 @@ classes.
   - `UntilOptions`: `{ interval?: number, signal?: AbortSignal }`, `interval`
     defaults to `10`; an aborted `signal` rejects with `signal.reason`, also
     when `probe` fails because of the same abort
+- `untilAborted<T>(task: T | PromiseLike<T>, signal?: AbortSignal | null): Promise<T>`
+  - Settles like `task`, or rejects with `signal.reason` as soon as `signal`
+    aborts; at once when it is already aborted
+  - Without a signal returns `Promise.resolve(task)`; does not cancel `task`
 - `throttle(fn: (...args: Array<unknown>) => unknown, msec: number): LimitControl`
   - At most once per `msec`: leading call, trailing with latest args
 - `debounce(fn: Function, msec: number): LimitControl`
@@ -74,6 +81,10 @@ classes.
   - `fn(...args)` — rate-limited wrapper
   - `cancel()` — clear timer, drop pending args
   - `flush()` — invoke pending args now (no-op if idle)
+
+```js
+const chunk = await untilAborted(reader.read(), signal);
+```
 
 ```js
 const server = await until(() => servers.get(name), 5000);

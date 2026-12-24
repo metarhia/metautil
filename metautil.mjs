@@ -260,11 +260,12 @@ const abortable = (msec, signal, onElapsed) =>
       signal.removeEventListener('abort', onAbort);
       reject(signal.reason);
     };
+    // Goes first: an invalid signal throws here and must not leave a timer.
+    signal.addEventListener('abort', onAbort, { once: true });
     timer = setTimeout(() => {
       signal.removeEventListener('abort', onAbort);
       onElapsed(resolve, reject);
     }, msec);
-    signal.addEventListener('abort', onAbort, { once: true });
   });
 
 const timeout = (msec, signal = null) =>
@@ -316,6 +317,27 @@ const until = async (probe, msec, options = {}) => {
     if (left <= 0) throw timeoutError(msec);
     await delay(Math.min(interval, Math.ceil(left)), signal);
   }
+};
+
+const untilAborted = (task, signal = null) => {
+  if (!signal) return Promise.resolve(task);
+  return new Promise((resolve, reject) => {
+    let listening = false;
+    const onAbort = () => {
+      signal.removeEventListener('abort', onAbort);
+      reject(signal.reason);
+    };
+    const settleWith = (settle) => (value) => {
+      // An invalid signal has already rejected and may lack this method.
+      if (listening) signal.removeEventListener('abort', onAbort);
+      settle(value);
+    };
+    // Observe late rejections even when the signal wins.
+    Promise.resolve(task).then(settleWith(resolve), settleWith(reject));
+    if (signal.aborted) return void reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    listening = true;
+  });
 };
 
 const createDeferred = (fn) => ({ fn, timer: null, args: null });
@@ -3511,6 +3533,7 @@ export {
   delay,
   timeoutify,
   until,
+  untilAborted,
   throttle,
   debounce,
   duration,
