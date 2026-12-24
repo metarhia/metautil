@@ -19,9 +19,11 @@ import {
   isPlainObject,
   KeyedSemaphore,
   List,
+  parseRange,
   partitionPoint,
   Pool,
   remember,
+  resolveRange,
   Semaphore,
   throttle,
   timeoutify,
@@ -265,3 +267,11 @@ const peer: string | undefined = ipNetwork(new Socket().remoteAddress);
 void peer;
 // @ts-expect-error the address is a string
 ipNetwork(ipBytes);
+
+const part = resolveRange(parseRange('bytes=0-99'), 1000);
+const partLength: number = part ? part.end - part.start + 1 : 0;
+void partLength;
+// @ts-expect-error the range is parsed first
+resolveRange('bytes=0-99', 1000);
+// @ts-expect-error the size is required
+resolveRange({ start: 0 });

@@ -57,6 +57,10 @@
   canonical text of a byte sequence. They never throw and never guess.
 - `toBytes` returns a view, not a copy: writes through the result change the
   source data. `concatBytes` always copies.
+- `resolveRange` returns `null` both for a range that selects no bytes and
+  for `{}`, which `parseRange` returns for a missing, malformed or
+  unsupported header. Check for `{}` first to tell a whole response from
+  `416`.
 - `deepFreeze` freezes in place, so every holder of the object sees it
   frozen. Copy first, for example with `structuredClone`, to keep a mutable
   original. Only plain objects and arrays are frozen: a class instance, a
@@ -448,7 +452,27 @@ const size = loaded.map((buffer) => buffer.length).unwrap(0);
   `[addr]:port` → `addr`
 - `parseParams(params: string): Cookies`
 - `parseCookies(cookie: string): Headers`
-- `parseRange(range: string): StreamRange`
+- `parseRange(range: string): StreamRange` — reads a single range of the
+  `bytes` unit: `bytes=0-99`, `bytes=900-` or `bytes=-100`. The result is `{}`
+  for anything else: no header, another unit, several ranges or a bound that
+  is not decimal. Send the whole resource then
+- `resolveRange(range: StreamRange, size: number): ResolvedRange | null` —
+  applies a parsed range to a resource of `size` bytes and returns the
+  inclusive `{ start, end }` positions of the selected bytes, clamped to the
+  last byte, so the length is `end - start + 1`. `{ tail }` selects the last
+  `tail` bytes. The result is `null` when no byte is selected: `start` is at
+  or after `size`, `end` is before `start`, `tail` is `0`, `size` is `0`,
+  the range is `{}`, or a bound is not a non-negative integer. `end` and
+  `tail` can be any large number or `Infinity`: they are clamped to `size`.
+
+  ```js
+  const range = metautil.parseRange(req.headers.range);
+  const part = metautil.resolveRange(range, size);
+  // 'bytes=0-99' of 1000 bytes: { start: 0, end: 99 }
+  // 'bytes=900-' of 1000 bytes: { start: 900, end: 999 }
+  // 'bytes=-100' of 1000 bytes: { start: 900, end: 999 }
+  // 'bytes=1000-' of 1000 bytes: null
+  ```
 
 ## Network utilities
 

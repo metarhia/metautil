@@ -1641,15 +1641,40 @@ const parseCookies = (cookie) => {
   return Object.fromEntries(values);
 };
 
+// A single range of the only unit that RFC 9110 defines for bytes
+const BYTE_RANGE = /^bytes=(\d*)-(\d*)$/i;
+
 const parseRange = (range) => {
-  if (range?.includes('=') !== true) return {};
-  const bytes = range.split('=').pop();
-  if (bytes === '' || !range.includes('-')) return {};
-  const bounds = bytes.split('-');
-  const start = parseInt(bounds[0], 10);
-  const end = parseInt(bounds[1], 10);
-  if (Number.isNaN(start)) return Number.isNaN(end) ? {} : { tail: end };
-  return Number.isNaN(end) ? { start } : { start, end };
+  if (typeof range !== 'string') return {};
+  const match = BYTE_RANGE.exec(range);
+  if (match === null) return {};
+  const [, first, last] = match;
+  if (first === '') return last === '' ? {} : { tail: Number(last) };
+  const start = Number(first);
+  return last === '' ? { start } : { start, end: Number(last) };
+};
+
+// Clients send huge bounds for "up to the end", and they are clamped, so
+// neither the lost precision nor Infinity matters
+const isBound = (value) =>
+  value === Infinity || (Number.isInteger(value) && value >= 0);
+
+// Inclusive positions of the bytes that a parsed range selects, null when
+// the resource has no such bytes or the range has no bounds
+const resolveRange = (range, size) => {
+  if (typeof range !== 'object' || range === null) return null;
+  if (!isIntegerInRange(size, 1)) return null;
+  const { start, end, tail } = range;
+  const last = size - 1;
+  if (tail !== undefined) {
+    if (start !== undefined || end !== undefined) return null;
+    if (!isBound(tail) || tail === 0) return null;
+    return { start: Math.max(0, size - tail), end: last };
+  }
+  if (!isIntegerInRange(start, 0, last)) return null;
+  if (end === undefined) return { start, end: last };
+  if (!isBound(end) || end < start) return null;
+  return { start, end: Math.min(end, last) };
 };
 
 // ip.js
@@ -4031,6 +4056,7 @@ export {
   parseParams,
   parseCookies,
   parseRange,
+  resolveRange,
   ipToBytes,
   bytesToIp,
   isLoopback,

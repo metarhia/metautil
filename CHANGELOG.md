@@ -148,6 +148,10 @@ different reason:
 - Added `deepFreeze`: freezes nested plain objects and arrays, safe for
   cycles, shared references and deep nesting, and leaves class instances and
   live objects such as timers and signals as they are
+- Added `resolveRange`: applies the result of `parseRange` to a resource
+  size and returns inclusive byte positions, or `null` when none is selected
+- `parseRange` returns `{}` for a unit other than `bytes`, for several ranges
+  and for bounds that are not decimal
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 
