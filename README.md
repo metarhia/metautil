@@ -52,6 +52,10 @@
   canonical text of a byte sequence. They never throw and never guess.
 - `toBytes` returns a view, not a copy: writes through the result change the
   source data. `concatBytes` always copies.
+- `deepFreeze` freezes in place, so every holder of the object sees it
+  frozen. Copy first, for example with `structuredClone`, to keep a mutable
+  original. Only plain objects and arrays are frozen: a class instance, a
+  `Map`, a `Set`, a `Date` or a typed array inside stays mutable.
 
 ## Async utilities
 
@@ -490,6 +494,32 @@ isIntegerInRange(5, -Infinity); // true: any safe integer
 - `jsonParse(data?: Buffer | string | null): unknown` — safe parse; returns
   `null` on error or nullish input
 - `isHashObject(o: string | number | boolean | object): boolean`
+- `isPlainObject(value: unknown): value is Record<string, unknown>` — `true`
+  for a non-array object whose prototype is `null` or `Object.prototype`,
+  also the `Object.prototype` of another realm (`node:vm` context, iframe).
+  `isHashObject` accepts any non-array object, so a `Date`, a `Map` and class
+  instances pass it and fail `isPlainObject`. Only the prototype is examined.
+  A `Proxy` answers through its traps, and an error they throw propagates.
+- `hasExactKeys(value: unknown, names: ReadonlyArray<string>): boolean` —
+  `true` when `value` passes `isPlainObject` and its own enumerable string
+  keys are exactly `names`, in any order. Symbol keys, non-enumerable and
+  inherited properties do not count. `names` must hold distinct strings: a
+  repeated name is `false` for the exact object and `true` for an object
+  with one unknown key per repeat. A missing name is always `false`.
+- `deepFreeze<T>(value: T): DeepReadonly<T>` — freezes `value` and every
+  plain object and array reachable through them, in place, and returns it.
+  Plain is what `isPlainObject` accepts. Cycles and shared references are
+  visited once, a deep structure does not overflow the stack, and an object
+  that is already frozen is still walked, unless an earlier `deepFreeze` has
+  frozen everything in it. The value is data, as from `JSON.parse`: only
+  enumerable properties with string keys are read and followed. An object
+  under a symbol key or in a non-enumerable property is not frozen, and an
+  accessor may be called, so do not pass objects that compute their parts.
+  Anything else is left as is and not visited: class instances, `Map`, `Set`,
+  `Date`, typed arrays, functions, module namespaces, `process.env` and live
+  objects such as timers and signals, which stop working when frozen. The
+  exports of a CommonJS module are usually a plain object: do not pass a value
+  that holds them. A primitive is returned unchanged.
 - `flatObject(source: Dictionary, fields?: Strings): Dictionary`
 - `unflatObject(source: Dictionary, fields: Strings): Dictionary`
 - `getSignature(method: Function): Strings`

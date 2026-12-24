@@ -196,6 +196,27 @@ export function makePrivate(instance: object): object;
 export function protect(allowMixins: Strings, ...namespaces: Namespaces): void;
 export function jsonParse(data?: Buffer | string | null): unknown;
 export function isHashObject(o: string | number | boolean | object): boolean;
+export function isPlainObject(value: unknown): value is Record<string, unknown>;
+export function hasExactKeys(
+  value: unknown,
+  names: ReadonlyArray<string>,
+): boolean;
+type Primitive = string | number | bigint | boolean | symbol | null | undefined;
+type NotFrozen =
+  | Function
+  | ArrayBufferView
+  | Date
+  | ReadonlyMap<unknown, unknown>
+  | ReadonlySet<unknown>;
+// Primitives go first: a branded string also extends object
+export type DeepReadonly<T> = T extends Primitive | NotFrozen
+  ? T
+  : T extends object
+    ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+    : T;
+// For data: follows enumerable properties with string keys and calls accessors.
+// What is under symbol keys and non-enumerable properties is not frozen
+export function deepFreeze<T>(value: T): DeepReadonly<T>;
 export function flatObject(source: Dictionary, fields?: Strings): Dictionary;
 export function unflatObject(source: Dictionary, fields: Strings): Dictionary;
 export function getSignature(method: Function): Strings;

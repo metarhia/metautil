@@ -5,10 +5,13 @@ import {
   bytesToHex,
   chunksOf,
   collect,
+  deepFreeze,
   concatBytes,
   Emitter,
+  hasExactKeys,
   hexToBytes,
   isIntegerInRange,
+  isPlainObject,
   KeyedSemaphore,
   List,
   partitionPoint,
@@ -204,3 +207,40 @@ remember(cache, 'c', 3);
 trimOldest(cache, 10, (key: number) => void key);
 // @ts-expect-error the bounds are numbers
 isIntegerInRange(input, '1');
+
+const parsed: unknown = JSON.parse('{"count":1}');
+if (isPlainObject(parsed)) {
+  const field: unknown = parsed.count;
+  void field;
+}
+// @ts-expect-error fields of unknown input are not readable before the check
+void parsed.count;
+
+const PACKET_FIELDS = ['type', 'id'] as const;
+const exact: boolean = hasExactKeys(parsed, PACKET_FIELDS);
+void exact;
+// @ts-expect-error field names are strings
+hasExactKeys(parsed, [1, 2]);
+
+const settings = deepFreeze({ limits: { size: 1 }, tags: ['a'] });
+const limit: number = settings.limits.size;
+const tag: string = settings.tags[0];
+void limit;
+void tag;
+class Model {
+  #id = 1;
+  get id() {
+    return this.#id;
+  }
+}
+type UserId = string & { readonly __brand: 'UserId' };
+const registry = deepFreeze({ Model, id: 'u1' as UserId, at: new Date() });
+const modelId: number = new registry.Model().id;
+const userId: UserId = registry.id;
+const userIdText: string = registry.id;
+const createdAt: Date = registry.at;
+void [modelId, userId, userIdText, createdAt];
+// @ts-expect-error a nested field is read-only
+settings.limits.size = 2;
+// @ts-expect-error a nested array is read-only
+settings.tags.push('b');
