@@ -129,6 +129,8 @@ different reason:
   on runtimes without `AbortSignal.any`
 - Added `bytesToHex` and `hexToBytes`: strict lowercase hex codec for
   `Uint8Array`, the decoder returns `null` for malformed text
+- Added `bytesToBase64url` and `base64urlToBytes`: unpadded base64url codec
+  for `Uint8Array`, the decoder accepts only the canonical text, else `null`
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 

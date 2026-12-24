@@ -58,6 +58,8 @@ export function debounce<Args extends unknown[]>(
 
 export function bytesToHex(bytes: Uint8Array): string;
 export function hexToBytes(hex: string): Uint8Array<ArrayBuffer> | null;
+export function bytesToBase64url(bytes: Uint8Array): string;
+export function base64urlToBytes(text: string): Uint8Array<ArrayBuffer> | null;
 
 // Submodule: crypto
 

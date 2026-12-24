@@ -1,5 +1,7 @@
 import {
   anySignal,
+  base64urlToBytes,
+  bytesToBase64url,
   bytesToHex,
   chunksOf,
   collect,
@@ -145,6 +147,11 @@ anySignal(ac);
 const required: AbortSignal = anySignal(ac.signal);
 const decoded: Uint8Array | null = hexToBytes('00ff');
 const hex: string = bytesToHex(decoded ?? new Uint8Array(0));
+
+const key: Uint8Array | null = base64urlToBytes('-_8');
+const text: string = bytesToBase64url(key ?? new Uint8Array(0));
+// @ts-expect-error the decoder may return null
+const unchecked: Uint8Array = base64urlToBytes(text);
 
 // @ts-expect-error hex text is decoded with hexToBytes first
 bytesToHex(hex);

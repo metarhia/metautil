@@ -48,8 +48,8 @@
 - `ipToInt` returns `NaN` unless the string is exactly four decimal octets in
   `0..255` with no leading zeros.
 - `Result.fail(null)` and `Result.fail(undefined)` are failures.
-- `hexToBytes` returns `null` for anything but the canonical text of a byte
-  sequence. It never throws and never guesses.
+- `hexToBytes` and `base64urlToBytes` return `null` for anything but the
+  canonical text of a byte sequence. They never throw and never guess.
 
 ## Async utilities
 
@@ -276,6 +276,11 @@ Decoders return `null` for malformed input instead of throwing.
 - `bytesToHex(bytes: Uint8Array): string` — lowercase, two digits per byte
 - `hexToBytes(hex: string): Uint8Array | null` — `null` unless `hex` is a
   string of even length made of `0-9a-f` only (uppercase is refused)
+- `bytesToBase64url(bytes: Uint8Array): string` — RFC 4648 §5 alphabet, no
+  padding
+- `base64urlToBytes(text: string): Uint8Array | null` — `null` unless `text`
+  is a string of `A-Za-z0-9_-` only (no `=`, `+`, `/` or whitespace), its
+  length is not `4n + 1` and the unused bits of the last character are zero
 
 Encoders throw `TypeError` unless the argument is a `Uint8Array` (a `Buffer`
 or an array from another realm qualifies), so an `ArrayBuffer` or a
@@ -286,6 +291,11 @@ const bytes = hexToBytes('00ff10'); // Uint8Array [0, 255, 16]
 bytesToHex(bytes); // '00ff10'
 hexToBytes('00FF10'); // null
 hexToBytes('0'); // null
+
+const text = bytesToBase64url(Uint8Array.of(251, 255)); // '-_8'
+base64urlToBytes(text); // Uint8Array [251, 255]
+base64urlToBytes('-_8='); // null: padding
+base64urlToBytes('-_9'); // null: the same bytes as '-_8'
 ```
 
 A decoder reports a failure the same way as `jsonParse`, so the caller picks
@@ -293,12 +303,15 @@ the policy: a predicate is `hexToBytes(text) !== null`, and a parser that
 throws is a short wrapper.
 
 ```js
-const parseHex = (text) => {
-  const bytes = hexToBytes(text);
-  if (bytes === null) throw new TypeError('Invalid hex');
+const parseKey = (text) => {
+  const bytes = base64urlToBytes(text);
+  if (bytes === null) throw new TypeError('Invalid base64url');
   return bytes;
 };
 ```
+
+The base64url codec uses no `Buffer`, `btoa` or `atob`: it runs unchanged in
+the browser and encodes large inputs in one pass.
 
 ## Crypto utilities
 

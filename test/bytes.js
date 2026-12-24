@@ -5,7 +5,12 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { spawnSync } = require('node:child_process');
 
-const { bytesToHex, hexToBytes } = require('..');
+const {
+  bytesToHex,
+  hexToBytes,
+  bytesToBase64url,
+  base64urlToBytes,
+} = require('..');
 
 // Deterministic generator, so a failure is reproducible
 const createRandom = (seed) => {
@@ -198,5 +203,253 @@ test('Bytes: hexToBytes has one text per byte sequence', () => {
     if (upper !== hex) assert.equal(hexToBytes(upper), null, upper);
     assert.equal(hexToBytes(`${hex}0`), null);
     assert.equal(hexToBytes(hex.slice(1)), null);
+  }
+});
+
+const BASE64URL =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+const toBase64url = (bytes) => Buffer.from(bytes).toString('base64url');
+
+test('Bytes: bytesToBase64url uses the URL alphabet without padding', () => {
+  assert.equal(bytesToBase64url(new Uint8Array(0)), '');
+  const vectors = [
+    ['f', 'Zg'],
+    ['fo', 'Zm8'],
+    ['foo', 'Zm9v'],
+    ['foob', 'Zm9vYg'],
+    ['fooba', 'Zm9vYmE'],
+    ['foobar', 'Zm9vYmFy'],
+  ];
+  for (const [source, expected] of vectors) {
+    const bytes = new TextEncoder().encode(source);
+    assert.equal(bytesToBase64url(bytes), expected);
+    assert.deepEqual(base64urlToBytes(expected), bytes);
+  }
+  assert.equal(bytesToBase64url(Uint8Array.of(0)), 'AA');
+  assert.equal(bytesToBase64url(Uint8Array.of(0, 0, 0)), 'AAAA');
+  assert.equal(bytesToBase64url(Uint8Array.of(251, 255)), '-_8');
+  assert.equal(bytesToBase64url(Uint8Array.of(251, 255, 191)), '-_-_');
+  const table = new Uint8Array(Buffer.from(BASE64URL, 'base64url'));
+  assert.equal(table.length, 48);
+  assert.equal(bytesToBase64url(table), BASE64URL);
+  assert.deepEqual(base64urlToBytes(BASE64URL), table);
+});
+
+test('Bytes: bytesToBase64url matches Buffer for lengths 0..64', () => {
+  const random = createRandom(3);
+  for (let length = 0; length <= 64; length++) {
+    const samples = [
+      new Uint8Array(length),
+      new Uint8Array(length).fill(255),
+      Uint8Array.from({ length }, (_, i) => (i * 37 + length) & 255),
+      randomBytes(random, length),
+    ];
+    for (const bytes of samples) {
+      const text = bytesToBase64url(bytes);
+      assert.equal(text, toBase64url(bytes));
+      assert.equal(text.length, Math.ceil((length * 4) / 3));
+      assert.match(text, /^[A-Za-z0-9_-]*$/);
+      const decoded = base64urlToBytes(text);
+      assert.equal(isPlainBytes(decoded), true);
+      assert.equal(decoded.buffer.byteLength, length);
+      assert.deepEqual(decoded, bytes);
+    }
+  }
+});
+
+test('Bytes: base64url codec handles a 70000-byte buffer', () => {
+  const bytes = Uint8Array.from({ length: 70000 }, (_, i) => i % 251);
+  const text = bytesToBase64url(bytes);
+  assert.equal(text === toBase64url(bytes), true);
+  assert.equal(sameBytes(base64urlToBytes(text), bytes), true);
+  assert.equal(base64urlToBytes(`${text}=`) === null, true);
+  assert.equal(base64urlToBytes(`${text}AAA+`) === null, true);
+});
+
+test('Bytes: base64url codec round trips random buffers', () => {
+  const random = createRandom(4);
+  for (let i = 0; i < 400; i++) {
+    const bytes = randomBytes(random, random(300));
+    const text = bytesToBase64url(bytes);
+    assert.equal(text, toBase64url(bytes));
+    assert.deepEqual(base64urlToBytes(text), bytes);
+  }
+});
+
+test('Bytes: base64url codec round trips short arrays of edge bytes', () => {
+  const edges = [0, 1, 2, 3, 15, 16, 63, 64, 127, 128, 191, 192, 252, 255];
+  for (let high = 0; high < 256; high++) {
+    const one = Uint8Array.of(high);
+    assert.deepEqual(base64urlToBytes(bytesToBase64url(one)), one);
+    for (const low of edges) {
+      const two = Uint8Array.of(high, low);
+      assert.deepEqual(base64urlToBytes(bytesToBase64url(two)), two);
+      const three = Uint8Array.of(low, high, low);
+      assert.deepEqual(base64urlToBytes(bytesToBase64url(three)), three);
+    }
+  }
+});
+
+test('Bytes: bytesToBase64url reads any Uint8Array', () => {
+  assert.equal(bytesToBase64url(Buffer.from([251, 255])), '-_8');
+  const part = Uint8Array.of(9, 251, 255, 9).subarray(1, 3);
+  assert.equal(bytesToBase64url(part), '-_8');
+  const foreign = vm.runInNewContext('new Uint8Array([251, 255])');
+  assert.equal(bytesToBase64url(foreign), '-_8');
+});
+
+test('Bytes: bytesToBase64url refuses anything but a Uint8Array', () => {
+  for (const value of NOT_BYTES) {
+    assert.throws(() => bytesToBase64url(value), {
+      name: 'TypeError',
+      message: 'bytesToBase64url expects a Uint8Array',
+    });
+  }
+  assert.throws(() => bytesToBase64url(), TypeError);
+});
+
+test('Bytes: base64urlToBytes decodes the empty string', () => {
+  const empty = base64urlToBytes('');
+  assert.equal(isPlainBytes(empty), true);
+  assert.equal(empty.length, 0);
+});
+
+test('Bytes: base64urlToBytes returns null for a non-string', () => {
+  for (const value of NOT_TEXT) assert.equal(base64urlToBytes(value), null);
+  assert.equal(base64urlToBytes(new String('AAAA')), null);
+  assert.equal(base64urlToBytes(Buffer.from('AAAA')), null);
+  assert.equal(base64urlToBytes(), null);
+});
+
+test('Bytes: base64urlToBytes refuses padding and other alphabets', () => {
+  const malformed = [
+    '=',
+    '==',
+    'AA==',
+    'AAA=',
+    'AA=',
+    'AAAA====',
+    'AAAA=',
+    '=AAA',
+    'A+8',
+    'A/8',
+    'AA+/',
+    '+_8',
+    '-/8',
+    'AA ',
+    ' AA',
+    'A A',
+    'AAAA\n',
+    'AAAA\r\n',
+    '\tAAA',
+    'AA\u0000A',
+    'AAA.',
+    'AAA,',
+    'AAA~',
+    'AAA%3D',
+    'AA\u00e9A',
+    'AA\uff21A',
+    'AA\ud83d\ude00',
+  ];
+  for (const text of malformed) {
+    assert.equal(base64urlToBytes(text), null, JSON.stringify(text));
+  }
+});
+
+test('Bytes: base64urlToBytes accepts exactly A-Za-z0-9_- characters', () => {
+  for (let code = 0; code < 0x10000; code++) {
+    const char = String.fromCharCode(code);
+    const digit = BASE64URL.indexOf(char);
+    for (const text of [`${char}AAA`, `A${char}AA`, `AAA${char}`]) {
+      const decoded = base64urlToBytes(text);
+      if (digit < 0) assert.equal(decoded, null, `code ${code}`);
+      else assert.equal(decoded.length, 3, `code ${code}`);
+    }
+  }
+});
+
+test('Bytes: base64urlToBytes refuses every length of 4n + 1', () => {
+  for (let length = 0; length <= 41; length++) {
+    for (const char of ['A', '_', 'z']) {
+      const text = char.repeat(length);
+      const decoded = base64urlToBytes(text);
+      const canonical = toBase64url(Buffer.from(text, 'base64url')) === text;
+      if (length % 4 === 1) assert.equal(decoded, null, text);
+      if (!canonical) assert.equal(decoded, null, text);
+      else assert.equal(decoded.length, Math.floor((length * 3) / 4), text);
+    }
+  }
+  assert.equal(base64urlToBytes('A'), null);
+  assert.equal(base64urlToBytes('AAAAA'), null);
+  assert.equal(base64urlToBytes('AAAAAAAAA'), null);
+});
+
+test('Bytes: base64urlToBytes refuses non-zero unused trailing bits', () => {
+  assert.deepEqual(base64urlToBytes('AA'), Uint8Array.of(0));
+  assert.equal(base64urlToBytes('AB'), null);
+  assert.equal(base64urlToBytes('AP'), null);
+  assert.deepEqual(base64urlToBytes('AQ'), Uint8Array.of(1));
+  assert.equal(base64urlToBytes('_x'), null);
+  assert.deepEqual(base64urlToBytes('_w'), Uint8Array.of(255));
+  assert.deepEqual(base64urlToBytes('AAA'), Uint8Array.of(0, 0));
+  assert.equal(base64urlToBytes('AAB'), null);
+  assert.equal(base64urlToBytes('AAD'), null);
+  assert.deepEqual(base64urlToBytes('AAE'), Uint8Array.of(0, 1));
+  assert.equal(base64urlToBytes('-_9'), null);
+  assert.equal(base64urlToBytes('AAAAAB'), null);
+  assert.equal(base64urlToBytes('AAAAAAB'), null);
+  assert.deepEqual(base64urlToBytes('AAAB'), Uint8Array.of(0, 0, 1));
+});
+
+// Buffer is lenient: the reference for canonical text is a re-encoding
+test('Bytes: base64urlToBytes has one text per byte sequence', () => {
+  const seen = new Set();
+  for (let a = 0; a < 64; a++) {
+    for (let b = 0; b < 64; b++) {
+      const pair = BASE64URL[a] + BASE64URL[b];
+      const bytes = base64urlToBytes(pair);
+      assert.equal(bytes !== null, (b & 15) === 0, pair);
+      if (bytes !== null) {
+        assert.equal(bytesToBase64url(bytes), pair);
+        assert.equal(bytes[0], Buffer.from(pair, 'base64url')[0]);
+        seen.add(bytes[0]);
+      }
+      for (let c = 0; c < 64; c++) {
+        const triple = pair + BASE64URL[c];
+        const decoded = base64urlToBytes(triple);
+        const accepted = decoded !== null;
+        if (accepted !== ((c & 3) === 0)) assert.fail(triple);
+        if (accepted && bytesToBase64url(decoded) !== triple) {
+          assert.fail(triple);
+        }
+      }
+    }
+  }
+  assert.equal(seen.size, 256);
+});
+
+test('Bytes: base64urlToBytes agrees with the xxii.chat vectors', () => {
+  const vectors = [
+    { text: '', length: 0 },
+    { text: 'AA', length: 1 },
+    { text: 'AAAA', length: 3 },
+    { text: '-_8', length: 2 },
+    { text: 'AB', length: -1 },
+    { text: 'AA==', length: -1 },
+    { text: 'A', length: -1 },
+    { text: 'AAAAA', length: -1 },
+    { text: 'A+8', length: -1 },
+    { text: 'A/8', length: -1 },
+    { text: 'AA ', length: -1 },
+  ];
+  for (const { text, length } of vectors) {
+    const bytes = base64urlToBytes(text);
+    if (length < 0) {
+      assert.equal(bytes, null, text);
+      continue;
+    }
+    assert.equal(bytes.length, length, text);
+    assert.equal(bytesToBase64url(bytes), text);
   }
 });
