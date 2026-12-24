@@ -206,6 +206,20 @@ export function hasExactKeys(
   value: unknown,
   names: ReadonlyArray<string>,
 ): boolean;
+type Primitive = string | number | bigint | boolean | symbol | null | undefined;
+type NotFrozen =
+  | Function
+  | ArrayBufferView
+  | Date
+  | ReadonlyMap<unknown, unknown>
+  | ReadonlySet<unknown>;
+// Primitives go first: a branded string also extends object
+export type DeepReadonly<T> = T extends Primitive | NotFrozen
+  ? T
+  : T extends object
+    ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+    : T;
+export function deepFreeze<T>(value: T): DeepReadonly<T>;
 export function flatObject(source: Dictionary, fields?: Strings): Dictionary;
 export function unflatObject(source: Dictionary, fields: Strings): Dictionary;
 export function getSignature(method: Function): Strings;

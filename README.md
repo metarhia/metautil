@@ -57,6 +57,10 @@
   canonical text of a byte sequence. They never throw and never guess.
 - `toBytes` returns a view, not a copy: writes through the result change the
   source data. `concatBytes` always copies.
+- `deepFreeze` freezes in place, so every holder of the object sees it
+  frozen. Copy first, for example with `structuredClone`, to keep a mutable
+  original. Only plain objects and arrays are frozen: a class instance, a
+  `Map`, a `Set`, a `Date` or a typed array inside stays mutable.
 
 ## Async utilities
 
@@ -550,6 +554,17 @@ isIntegerInRange(5, -Infinity); // true: any safe integer
   inherited properties do not count. `names` must hold distinct strings: a
   repeated name is `false` for the exact object and `true` for an object
   with one unknown key per repeat. A missing name is always `false`.
+- `deepFreeze<T>(value: T): DeepReadonly<T>` — freezes `value` and every
+  plain object and array reachable through them, in place, and returns it.
+  Plain is what `isPlainObject` accepts. Cycles and shared references are
+  visited once, a deep structure does not overflow the stack, and an object
+  that is already frozen is still walked. Symbol keys and non-enumerable
+  properties are followed, accessors are not called. Anything else is left
+  as is and not visited: class instances, `Map`, `Set`, `Date`, typed arrays,
+  functions, module namespaces, `process.env` and live objects such as timers
+  and signals, which stop working when frozen. The exports of a CommonJS
+  module are usually a plain object: do not pass a value that holds them. A
+  primitive is returned unchanged.
 - `flatObject(source: Dictionary, fields?: Strings): Dictionary`
 - `unflatObject(source: Dictionary, fields: Strings): Dictionary`
 - `getSignature(method: Function): Strings`

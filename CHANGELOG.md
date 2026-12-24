@@ -145,6 +145,9 @@ different reason:
   and IPv4-mapped loopback by the text of a host name or an address
 - Added `ipNetwork`: the key of a client for rate and connection limits, an
   IPv4 address or an IPv6 `/64` network, the same for a mapped IPv4 address
+- Added `deepFreeze`: freezes nested plain objects and arrays, safe for
+  cycles, shared references and deep nesting, and leaves class instances and
+  live objects such as timers and signals as they are
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 

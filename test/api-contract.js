@@ -44,6 +44,7 @@ const EXPORTS = [
   'crcToken',
   'cryptoRandom',
   'debounce',
+  'deepFreeze',
   'delay',
   'deserializeHash',
   'directoryExists',

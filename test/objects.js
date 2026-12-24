@@ -3,6 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const vm = require('node:vm');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 
 const metatests = require('metatests');
 const metautil = require('..');
@@ -656,4 +658,278 @@ test('hasExactKeys: repeated names never hide a missing key', () => {
   assert.strictEqual(hasExactKeys({ id: 1, type: 2 }, names), false);
   assert.strictEqual(hasExactKeys({ id: 1, a: 2, b: 3 }, names), false);
   assert.strictEqual(hasExactKeys({ id: 1, type: 2, a: 3 }, names), true);
+});
+
+const { deepFreeze } = metautil;
+
+test('deepFreeze: freeze nested objects and arrays in place', () => {
+  const value = { a: { b: { c: [1, { d: 2 }] } }, list: [[{ e: 3 }]] };
+  const result = deepFreeze(value);
+  assert.strictEqual(result, value);
+  assert.strictEqual(Object.isFrozen(value), true);
+  assert.strictEqual(Object.isFrozen(value.a), true);
+  assert.strictEqual(Object.isFrozen(value.a.b), true);
+  assert.strictEqual(Object.isFrozen(value.a.b.c), true);
+  assert.strictEqual(Object.isFrozen(value.a.b.c[1]), true);
+  assert.strictEqual(Object.isFrozen(value.list), true);
+  assert.strictEqual(Object.isFrozen(value.list[0]), true);
+  assert.strictEqual(Object.isFrozen(value.list[0][0]), true);
+  assert.throws(() => {
+    value.a.b.c[1].d = 4;
+  }, TypeError);
+  assert.throws(() => {
+    value.list[0].push(1);
+  }, TypeError);
+  assert.strictEqual(value.a.b.c[1].d, 2);
+});
+
+test('deepFreeze: return a primitive or a function unchanged', () => {
+  const symbol = Symbol('s');
+  const values = [undefined, null, 0, 1.5, NaN, '', 'text', true, 1n, symbol];
+  for (const value of values) {
+    assert.strictEqual(Object.is(deepFreeze(value), value), true);
+  }
+  const fn = () => {};
+  fn.options = { size: 1 };
+  assert.strictEqual(deepFreeze(fn), fn);
+  assert.strictEqual(Object.isFrozen(fn), false);
+  assert.strictEqual(Object.isFrozen(fn.options), false);
+});
+
+test('deepFreeze: empty object, empty array and sparse array', () => {
+  assert.strictEqual(Object.isFrozen(deepFreeze({})), true);
+  assert.strictEqual(Object.isFrozen(deepFreeze([])), true);
+  const sparse = new Array(3);
+  sparse[1] = { a: 1 };
+  deepFreeze(sparse);
+  assert.strictEqual(Object.isFrozen(sparse), true);
+  assert.strictEqual(Object.isFrozen(sparse[1]), true);
+  assert.strictEqual(sparse.length, 3);
+});
+
+test('deepFreeze: cycles and shared references', () => {
+  const shared = { n: 1 };
+  const root = { left: { shared }, right: { shared }, list: [shared] };
+  root.self = root;
+  root.left.parent = root;
+  root.list.push(root.list);
+  assert.strictEqual(deepFreeze(root), root);
+  assert.strictEqual(Object.isFrozen(root), true);
+  assert.strictEqual(Object.isFrozen(root.left), true);
+  assert.strictEqual(Object.isFrozen(root.right), true);
+  assert.strictEqual(Object.isFrozen(root.list), true);
+  assert.strictEqual(Object.isFrozen(shared), true);
+  assert.strictEqual(root.self, root);
+});
+
+test('deepFreeze: walk an object that is already frozen', () => {
+  const inner = { deep: { n: 1 } };
+  const outer = Object.freeze({ inner });
+  deepFreeze(outer);
+  assert.strictEqual(Object.isFrozen(inner), true);
+  assert.strictEqual(Object.isFrozen(inner.deep), true);
+  const sealed = Object.seal({ child: { n: 1 } });
+  deepFreeze(sealed);
+  assert.strictEqual(Object.isFrozen(sealed), true);
+  assert.strictEqual(Object.isFrozen(sealed.child), true);
+});
+
+test('deepFreeze: follow symbol keys and non-enumerable properties', () => {
+  const key = Symbol('key');
+  const bySymbol = { n: 1 };
+  const hidden = { n: 2 };
+  const value = { [key]: bySymbol };
+  Object.defineProperty(value, 'hidden', { value: hidden, enumerable: false });
+  deepFreeze(value);
+  assert.strictEqual(Object.isFrozen(bySymbol), true);
+  assert.strictEqual(Object.isFrozen(hidden), true);
+});
+
+test('deepFreeze: do not call accessors', () => {
+  let calls = 0;
+  const produced = { n: 1 };
+  const value = {
+    get lazy() {
+      calls++;
+      return produced;
+    },
+    set lazy(next) {
+      calls++;
+    },
+  };
+  deepFreeze(value);
+  assert.strictEqual(calls, 0);
+  assert.strictEqual(Object.isFrozen(value), true);
+  assert.strictEqual(Object.isFrozen(produced), false);
+  assert.strictEqual(value.lazy, produced);
+  assert.strictEqual(calls, 1);
+});
+
+test('deepFreeze: leave typed arrays and DataView as is', () => {
+  const bytes = new Uint8Array([1, 2, 3]);
+  const buffer = Buffer.from('abc');
+  const view = new DataView(new ArrayBuffer(2));
+  const floats = new Float64Array(2);
+  const value = { bytes, nested: [buffer, view, { floats }] };
+  assert.strictEqual(deepFreeze(value), value);
+  assert.strictEqual(Object.isFrozen(value.nested), true);
+  assert.strictEqual(Object.isFrozen(value.nested[2]), true);
+  bytes[0] = 9;
+  buffer[0] = 9;
+  floats[1] = 0.5;
+  view.setUint8(0, 7);
+  assert.strictEqual(bytes[0], 9);
+  assert.strictEqual(buffer[0], 9);
+  assert.strictEqual(floats[1], 0.5);
+  assert.strictEqual(view.getUint8(0), 7);
+  assert.strictEqual(deepFreeze(bytes), bytes);
+  assert.strictEqual(Object.isFrozen(bytes), false);
+});
+
+test('deepFreeze: leave Map, Set and Date as is', () => {
+  const entry = { n: 1 };
+  const map = new Map([['a', entry]]);
+  map.options = { n: 2 };
+  const set = new Set([entry]);
+  const date = new Date(0);
+  const value = { map, list: [set, date] };
+  deepFreeze(value);
+  assert.strictEqual(Object.isFrozen(value.list), true);
+  assert.strictEqual(Object.isFrozen(map), false);
+  assert.strictEqual(Object.isFrozen(map.options), false);
+  assert.strictEqual(Object.isFrozen(set), false);
+  assert.strictEqual(Object.isFrozen(date), false);
+  assert.strictEqual(Object.isFrozen(entry), false);
+  assert.strictEqual(deepFreeze(map), map);
+  assert.strictEqual(Object.isFrozen(map), false);
+});
+
+test('deepFreeze: leave class instances as is', () => {
+  class Point {
+    constructor() {
+      this.at = { x: 1 };
+      this.handler = () => {};
+    }
+  }
+  const point = new Point();
+  const value = { point, handler: point.handler };
+  deepFreeze(value);
+  assert.strictEqual(Object.isFrozen(value), true);
+  assert.strictEqual(deepFreeze(point), point);
+  assert.strictEqual(Object.isFrozen(point), false);
+  assert.strictEqual(Object.isFrozen(point.at), false);
+  assert.strictEqual(Object.isFrozen(point.handler), false);
+  assert.strictEqual(Object.isFrozen(Point.prototype), false);
+  assert.strictEqual(Object.isFrozen(Object.prototype), false);
+});
+
+test('deepFreeze: objects without a prototype', () => {
+  const bare = Object.create(null);
+  bare.child = Object.create(null);
+  deepFreeze(bare);
+  assert.strictEqual(Object.isFrozen(bare), true);
+  assert.strictEqual(Object.isFrozen(bare.child), true);
+  const tagged = Object.create(null);
+  tagged[Symbol.toStringTag] = 'Module';
+  deepFreeze(tagged);
+  assert.strictEqual(Object.isFrozen(tagged), true);
+});
+
+// A child process, because a frozen timer breaks the timers of its process
+test('deepFreeze: leave timers and signals as is', () => {
+  const code = `
+    const { deepFreeze } = require('./lib/objects.js');
+    const timer = setTimeout(() => {}, 5);
+    const value = { timer, list: [timer] };
+    deepFreeze(value);
+    deepFreeze(timer);
+    if (!Object.isFrozen(value) || Object.isFrozen(timer)) process.exit(1);
+    setTimeout(() => console.log('fired'), 5);
+  `;
+  const options = { cwd: path.join(__dirname, '..'), encoding: 'utf8' };
+  const args = ['-e', code];
+  const { status, stdout } = spawnSync(process.execPath, args, options);
+  assert.strictEqual(status, 0);
+  assert.strictEqual(stdout, 'fired\n');
+  const controller = new AbortController();
+  const { signal } = controller;
+  deepFreeze({ controller, signal });
+  assert.strictEqual(Object.isFrozen(controller), false);
+  assert.strictEqual(Object.isFrozen(signal), false);
+  controller.abort();
+  assert.strictEqual(signal.aborted, true);
+});
+
+test('deepFreeze: leave process.env as is', () => {
+  const limits = { n: 1 };
+  const value = { limits, env: process.env };
+  assert.strictEqual(deepFreeze(value), value);
+  assert.strictEqual(Object.isFrozen(value), true);
+  assert.strictEqual(Object.isFrozen(limits), true);
+  assert.strictEqual(deepFreeze(process.env), process.env);
+  assert.strictEqual(Object.isExtensible(process.env), true);
+});
+
+test('deepFreeze: leave a module namespace as is', async () => {
+  const code = 'export const shared = { n: 1 }; export let count = 0;';
+  const ns = await import(`data:text/javascript,${code}`);
+  const limits = { n: 1 };
+  const value = { limits, ns };
+  assert.strictEqual(deepFreeze(value), value);
+  assert.strictEqual(Object.isFrozen(value), true);
+  assert.strictEqual(Object.isFrozen(limits), true);
+  assert.strictEqual(Object.isFrozen(ns.shared), false);
+  assert.strictEqual(deepFreeze(ns), ns);
+});
+
+test('deepFreeze: object of another realm', () => {
+  const foreign = vm.runInNewContext('({ list: [{ n: 1 }], o: { p: {} } })');
+  deepFreeze(foreign);
+  assert.strictEqual(Object.isFrozen(foreign), true);
+  assert.strictEqual(Object.isFrozen(foreign.list), true);
+  assert.strictEqual(Object.isFrozen(foreign.list[0]), true);
+  assert.strictEqual(Object.isFrozen(foreign.o.p), true);
+});
+
+test('deepFreeze: deep nesting does not overflow the stack', () => {
+  const root = {};
+  let node = root;
+  for (let i = 0; i < 200000; i++) {
+    const next = {};
+    node.next = i % 2 === 0 ? next : [next];
+    node = next;
+  }
+  deepFreeze(root);
+  assert.strictEqual(Object.isFrozen(root), true);
+  assert.strictEqual(Object.isFrozen(node), true);
+});
+
+test('deepFreeze: parsed JSON becomes immutable at every level', () => {
+  const text = '{"peer":{"id":"a","keys":[{"alg":"x","use":["sig"]}]},"n":1}';
+  const data = deepFreeze(JSON.parse(text));
+  const walk = (value) => {
+    if (typeof value !== 'object' || value === null) return true;
+    if (!Object.isFrozen(value)) return false;
+    return Object.values(value).every(walk);
+  };
+  assert.strictEqual(walk(data), true);
+  assert.strictEqual(JSON.stringify(data), text);
+});
+
+test('deepFreeze: a Proxy answers through its traps', () => {
+  const error = new Error('trap');
+  const failing = new Proxy(
+    {},
+    {
+      preventExtensions() {
+        throw error;
+      },
+    },
+  );
+  assert.throws(() => deepFreeze({ failing }), error);
+  const target = { child: { n: 1 } };
+  const proxy = new Proxy(target, {});
+  deepFreeze(proxy);
+  assert.strictEqual(Object.isFrozen(target), true);
+  assert.strictEqual(Object.isFrozen(target.child), true);
 });
