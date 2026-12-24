@@ -15,6 +15,8 @@ module.exports = {
   ...require('./lib/pool.js'),
   ...require('./lib/result.js'),
   ...require('./lib/semaphore.js'),
+  ...require('./lib/keyed-semaphore.js'),
+  ...require('./lib/token-bucket.js'),
   ...require('./lib/strings.js'),
   ...require('./lib/struct.js'),
   ...require('./lib/units.js'),

@@ -1,11 +1,13 @@
 import {
   collect,
   Emitter,
+  KeyedSemaphore,
   List,
   Pool,
   Semaphore,
   throttle,
   timeoutify,
+  TokenBucket,
   UnrolledList,
 } from '..';
 
@@ -22,6 +24,31 @@ const wait: Promise<void> | null = semaphore.take(ac.signal);
 semaphore.cancelPending(ac.signal.reason);
 pool.cancelPending();
 const removed: boolean = pool.remove(resource);
+const keyed = new KeyedSemaphore<string>({ concurrency: 1, size: 10 });
+const serial: Promise<number> = keyed.run('chat', async () => 1, ac.signal);
+const keyedWait: Promise<void> | null = keyed.take('chat', ac.signal);
+const keyedBusy: boolean = keyed.get('chat')?.counter === 0;
+const tracked: number = keyed.count;
+keyed.cancelPending(ac.signal.reason);
+// @ts-expect-error keys have the declared type
+keyed.leave(1);
+// @ts-expect-error the semaphore of a key is for inspection only
+keyed.get('chat')?.leave();
+const queues = new KeyedSemaphore<string>();
+const perKey = { concurrency: 2, size: 5, timeout: 1000 };
+const queued: Promise<void> | null = queues.take('unit', ac.signal, perKey);
+queues.enter('unit/method', undefined, { concurrency: 1 });
+const shared: Promise<number> = queues.run('unit', () => 1, undefined, perKey);
+const inForce: number | undefined = queues.get('unit')?.concurrency;
+// @ts-expect-error the options of a key need a concurrency
+queues.take('unit', ac.signal, { size: 5 });
+const bucket = new TokenBucket({ rate: 10, capacity: 20 });
+const allowed: boolean = bucket.take() && bucket.take(2, Date.now());
+const available: number = bucket.tokens;
+// @ts-expect-error the rate is required
+new TokenBucket({ capacity: 20 });
+// @ts-expect-error the level changes only through take
+bucket.tokens = 20;
 // @ts-expect-error only leases may be released
 pool.release(resource);
 

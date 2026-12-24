@@ -1424,9 +1424,12 @@ class Pool {
   }
 
   async run(fn, signal) {
-    const lease = await this.capture(signal);
+    const captured = this.capture(signal);
+    const lease = await captured;
     if (lease === null) throw new Error('Pool is empty');
     try {
+      // The signal may abort after a waiting capture got its lease.
+      if (lease !== captured && signal?.aborted) throw signal.reason;
       return await fn(lease.resource);
     } finally {
       lease.release();
@@ -1661,10 +1664,164 @@ class Semaphore {
     const wait = this.take(signal);
     if (wait) await wait;
     try {
+      // The signal may abort after the slot was handed over.
+      if (signal?.aborted) throw signal.reason;
       return await fn();
     } finally {
       this.leave();
     }
+  }
+}
+
+// keyed-semaphore.js
+
+// A key is tracked only while one of its permits is held, so idle keys
+// leave nothing behind.
+class KeyedSemaphore {
+  #semaphores = new Map();
+  #options = null;
+
+  constructor(options) {
+    if (options === undefined) return;
+    const { concurrency, size = 0, timeout = 0 } = options;
+    this.#options = { concurrency, size, timeout };
+    // Invalid defaults fail here, not at the first take
+    this.#create();
+  }
+
+  // The options of a key replace the defaults as a whole
+  #create(options) {
+    const selected = options ?? this.#options;
+    if (selected === null) {
+      throw new TypeError('Semaphore options are required');
+    }
+    return new Semaphore(selected);
+  }
+
+  get count() {
+    return this.#semaphores.size;
+  }
+
+  get(key) {
+    return this.#semaphores.get(key);
+  }
+
+  // Options apply when the key starts being tracked, a tracked key keeps
+  // the options it started with
+  take(key, signal, options) {
+    const semaphores = this.#semaphores;
+    let semaphore = semaphores.get(key);
+    if (semaphore) return semaphore.take(signal);
+    if (signal?.aborted) throw signal.reason;
+    semaphore = this.#create(options);
+    semaphores.set(key, semaphore);
+    return semaphore.take(signal);
+  }
+
+  enter(key, signal, options) {
+    try {
+      return this.take(key, signal, options) ?? Promise.resolve();
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+
+  cancelPending(reason) {
+    for (const semaphore of this.#semaphores.values()) {
+      semaphore.cancelPending(reason);
+    }
+  }
+
+  leave(key) {
+    const semaphores = this.#semaphores;
+    const semaphore = semaphores.get(key);
+    if (!semaphore) throw new Error('Semaphore over-release');
+    semaphore.leave();
+    if (semaphore.empty) semaphores.delete(key);
+  }
+
+  async run(key, fn, signal, options) {
+    const wait = this.take(key, signal, options);
+    if (wait) await wait;
+    try {
+      // The signal may abort after the slot was handed over.
+      if (signal?.aborted) throw signal.reason;
+      return await fn();
+    } finally {
+      this.leave(key);
+    }
+  }
+}
+
+// token-bucket.js
+
+// The level is kept in thousandths of a token: with integer rates, costs
+// and millisecond timestamps every step is exact, so nothing drifts.
+const TOKEN_SCALE = 1000;
+
+// A time further behind the latest one means that the clock was set back
+const CLOCK_RESET_MS = 60000;
+
+class TokenBucket {
+  // Any fraction: V8 then keeps the fields that `take` reads as doubles. A
+  // field that starts as undefined is slower to read and to write
+  #rate = 0.5;
+  #limit = 0.5;
+  #level = 0.5;
+  #time = 0;
+  #capacity = 0;
+
+  constructor({ rate, capacity, now = Date.now() }) {
+    if (!Number.isFinite(rate) || rate <= 0) {
+      throw new TypeError('TokenBucket rate must be a positive finite number');
+    }
+    // At least one token, or the default cost could never be taken
+    const byRate = rate > 1 ? rate : 1;
+    const size = capacity === undefined ? byRate : capacity;
+    const limit = Number.isFinite(size) ? size * TOKEN_SCALE : 0;
+    if (limit <= 0 || limit === Infinity) {
+      throw new TypeError(
+        'TokenBucket capacity must be a positive finite number',
+      );
+    }
+    if (!Number.isFinite(now)) {
+      throw new TypeError('TokenBucket now must be a finite number');
+    }
+    this.#rate = rate;
+    this.#capacity = size;
+    this.#limit = limit;
+    this.#level = limit;
+    this.#time = now;
+  }
+
+  get tokens() {
+    return Math.min(this.#capacity, this.#level / TOKEN_SCALE);
+  }
+
+  take(cost = 1, now = Date.now()) {
+    if (!Number.isFinite(cost) || cost < 0) {
+      throw new TypeError(
+        'TokenBucket cost must be a nonnegative finite number',
+      );
+    }
+    if (!Number.isFinite(now)) {
+      throw new TypeError('TokenBucket now must be a finite number');
+    }
+    // An earlier time adds nothing. It becomes the new reference only after
+    // a clock reset, or the same interval would be refilled again
+    const elapsed = now - this.#time;
+    let level = this.#level;
+    if (elapsed > 0) {
+      this.#time = now;
+      level += elapsed * this.#rate;
+      if (level > this.#limit) level = this.#limit;
+    } else if (elapsed < -CLOCK_RESET_MS) {
+      this.#time = now;
+    }
+    const left = level - cost * TOKEN_SCALE;
+    const isTaken = left >= 0;
+    this.#level = isTaken ? left : level;
+    return isTaken;
   }
 }
 
@@ -3278,6 +3435,8 @@ export {
   Lease,
   Result,
   Semaphore,
+  KeyedSemaphore,
+  TokenBucket,
   bytesToSize,
   sizeToBytes,
   Deque,

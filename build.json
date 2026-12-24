@@ -16,6 +16,8 @@
     "pool.js",
     "result.js",
     "semaphore.js",
+    "keyed-semaphore.js",
+    "token-bucket.js",
     "units.js",
     "deque.js",
     "queue.js",
