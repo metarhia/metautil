@@ -119,6 +119,8 @@ different reason:
   for each evicted entry
 - Added `isIntegerInRange`: check that a value is a safe integer within
   inclusive bounds, from `0` by default
+- Added `until`: poll a sync or async probe until it is truthy or a deadline
+  passes, with a configurable interval and `AbortSignal` support
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 

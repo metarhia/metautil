@@ -237,6 +237,8 @@ const validateDuration = (msec, name = 'msec') => {
 
 // async.js
 
+const POLL_INTERVAL = 10;
+
 const toBool = [() => true, () => false];
 
 const timeoutError = (msec) =>
@@ -292,6 +294,29 @@ const timeoutify = (promise, msec) =>
       reject(timeoutError(msec));
     }, msec);
   });
+
+// The deadline and the signal are checked between probes, never during one.
+const until = async (probe, msec, options = {}) => {
+  const { interval = POLL_INTERVAL, signal = null } = options;
+  if (signal?.aborted) throw signal.reason;
+  validateDuration(msec);
+  validateDuration(interval, 'interval');
+  const deadline = performance.now() + msec;
+  for (;;) {
+    let value;
+    try {
+      value = await probe();
+    } catch (error) {
+      if (signal?.aborted) throw signal.reason;
+      throw error;
+    }
+    if (signal?.aborted) throw signal.reason;
+    if (value) return value;
+    const left = deadline - performance.now();
+    if (left <= 0) throw timeoutError(msec);
+    await delay(Math.min(interval, Math.ceil(left)), signal);
+  }
+};
 
 const createDeferred = (fn) => ({ fn, timer: null, args: null });
 
@@ -3485,6 +3510,7 @@ export {
   timeout,
   delay,
   timeoutify,
+  until,
   throttle,
   debounce,
   duration,

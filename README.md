@@ -18,6 +18,10 @@
 
 - `timeoutify` races the input against a timer. Settling the wrapper does not
   cancel or stop the original promise.
+- `until` checks the deadline and the signal between probes and never runs
+  two probes at once. A pending async probe is not interrupted: the wrapper
+  settles when that probe does, and an abort then wins over its value.
+  The deadline uses the monotonic `performance.now()`.
 - `Emitter.toAsyncIterable` keeps an unbounded FIFO of events until the
   iterator is closed. Break out of `for await` or call `return()` so the
   event and `error` listeners are removed. A slow consumer retains every
@@ -41,9 +45,11 @@
 ## Async utilities
 
 Use integer milliseconds from 0 to 2147483647 for `timeout`, `delay`,
-`timeoutify`, `Semaphore`, `Pool` and `Collector`. Invalid durations cause a
-`TypeError` (a rejection for promise helpers). Zero schedules a timer in
-the three promise helpers and disables the deadline in the three classes.
+`timeoutify`, `until` (both `msec` and `interval`), `Semaphore`, `Pool` and
+`Collector`. Invalid durations cause a `TypeError` (a rejection for promise
+helpers). Zero schedules a timer in `timeout`, `delay` and `timeoutify`,
+makes `until` probe exactly once and disables the deadline in the three
+classes.
 
 - `toBool = [() => true, () => false]`
   - Example: `const created = await mkdir(path).then(...toBool);`
@@ -52,6 +58,14 @@ the three promise helpers and disables the deadline in the three classes.
   — both `delay` and `timeout` reject with `signal.reason` on cancellation
 - `timeoutify<T>(promise: PromiseLike<T>, msec: number): Promise<T>`
   — does not cancel `promise` when the timer wins
+- `until<T>(probe: () => T | PromiseLike<T>, msec: number, options?: UntilOptions): Promise<T>`
+  - Calls `probe` at once and then every `interval` ms until it returns or
+    resolves to a truthy value; fulfills with that value
+  - Rejects with the error of `timeout(msec)` when the last probe, made at
+    the deadline, is still falsy; rejects at once with what `probe` throws
+  - `UntilOptions`: `{ interval?: number, signal?: AbortSignal }`, `interval`
+    defaults to `10`; an aborted `signal` rejects with `signal.reason`, also
+    when `probe` fails because of the same abort
 - `throttle(fn: (...args: Array<unknown>) => unknown, msec: number): LimitControl`
   - At most once per `msec`: leading call, trailing with latest args
 - `debounce(fn: Function, msec: number): LimitControl`
@@ -60,6 +74,12 @@ the three promise helpers and disables the deadline in the three classes.
   - `fn(...args)` — rate-limited wrapper
   - `cancel()` — clear timer, drop pending args
   - `flush()` — invoke pending args now (no-op if idle)
+
+```js
+const server = await until(() => servers.get(name), 5000);
+const row = await until(() => db.find(id), 2000, { interval: 50, signal });
+const isIdle = await until(() => queue.size === 0, 1000).then(...toBool);
+```
 
 ```js
 const { fn: onScroll, cancel } = throttle(updatePosition, 100);

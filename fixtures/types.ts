@@ -14,6 +14,7 @@ import {
   TokenBucket,
   trimOldest,
   UnrolledList,
+  until,
 } from '..';
 
 const pool = new Pool<{ name: string }>({ maxPending: 10 });
@@ -76,6 +77,10 @@ const event: Promise<string> = ee.toPromise('name');
 const names: AsyncIterable<string> = ee.toAsyncIterable('name');
 const ready: Promise<void> = ee.toPromise('ready', ac.signal);
 const stream: AsyncIterable<string> = ee.toAsyncIterable('name', ac.signal);
+const lookup = (): Promise<{ id: number } | null> => Promise.resolve(null);
+const row: Promise<{ id: number }> = until(lookup, 1000, { interval: 5 });
+const flag: Promise<true> = until(() => ee.listenerCount('name') > 0, 1000);
+const polled: Promise<string> = until(() => '', 0, { signal: ac.signal });
 const control = throttle((value: string) => ee.emit('name', value), 10);
 control.fn('ok');
 
@@ -120,6 +125,10 @@ const readCount = (value: string | number) => {
 };
 void readCount;
 
+// @ts-expect-error the deadline is required
+until(lookup);
+// @ts-expect-error the interval belongs to the options
+until(lookup, 1000, 5);
 // @ts-expect-error the payload is required
 ee.emit('name');
 // @ts-expect-error the wrapper keeps the original argument types

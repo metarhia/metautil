@@ -107,6 +107,7 @@ const EXPORTS = [
   'trimOldest',
   'uncons',
   'unflatObject',
+  'until',
   'validatePassword',
   'validateToken',
 ];
