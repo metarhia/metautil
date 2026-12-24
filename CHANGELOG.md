@@ -127,6 +127,8 @@ different reason:
 - Added `anySignal`: combine optional abort signals, returning `undefined`
   for none and the signal itself for one; falls back to `AbortController`
   on runtimes without `AbortSignal.any`
+- Added `bytesToHex` and `hexToBytes`: strict lowercase hex codec for
+  `Uint8Array`, the decoder returns `null` for malformed text
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 

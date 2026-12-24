@@ -48,6 +48,8 @@
 - `ipToInt` returns `NaN` unless the string is exactly four decimal octets in
   `0..255` with no leading zeros.
 - `Result.fail(null)` and `Result.fail(undefined)` are failures.
+- `hexToBytes` returns `null` for anything but the canonical text of a byte
+  sequence. It never throws and never guesses.
 
 ## Async utilities
 
@@ -264,6 +266,38 @@ try {
 } catch (err) {
   console.log(err);
 }
+```
+
+## Bytes utilities
+
+The codecs are strict and canonical: a byte sequence has exactly one text.
+Decoders return `null` for malformed input instead of throwing.
+
+- `bytesToHex(bytes: Uint8Array): string` — lowercase, two digits per byte
+- `hexToBytes(hex: string): Uint8Array | null` — `null` unless `hex` is a
+  string of even length made of `0-9a-f` only (uppercase is refused)
+
+Encoders throw `TypeError` unless the argument is a `Uint8Array` (a `Buffer`
+or an array from another realm qualifies), so an `ArrayBuffer` or a
+`Uint16Array` is never encoded as wrong text.
+
+```js
+const bytes = hexToBytes('00ff10'); // Uint8Array [0, 255, 16]
+bytesToHex(bytes); // '00ff10'
+hexToBytes('00FF10'); // null
+hexToBytes('0'); // null
+```
+
+A decoder reports a failure the same way as `jsonParse`, so the caller picks
+the policy: a predicate is `hexToBytes(text) !== null`, and a parser that
+throws is a short wrapper.
+
+```js
+const parseHex = (text) => {
+  const bytes = hexToBytes(text);
+  if (bytes === null) throw new TypeError('Invalid hex');
+  return bytes;
+};
 ```
 
 ## Crypto utilities

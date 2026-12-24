@@ -6,6 +6,7 @@ module.exports = {
   ...require('./lib/array.js'),
   ...require('./lib/bounded.js'),
   ...require('./lib/numbers.js'),
+  ...require('./lib/bytes.js'),
   ...require('./lib/async.js'),
   ...require('./lib/collector.js'),
   ...require('./lib/datetime.js'),

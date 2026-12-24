@@ -54,6 +54,11 @@ export function debounce<Args extends unknown[]>(
   msec: number,
 ): LimitControl<Args>;
 
+// Submodule: bytes
+
+export function bytesToHex(bytes: Uint8Array): string;
+export function hexToBytes(hex: string): Uint8Array<ArrayBuffer> | null;
+
 // Submodule: crypto
 
 export function cryptoRandom(min?: number, max?: number): number;

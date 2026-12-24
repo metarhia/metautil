@@ -1,10 +1,12 @@
 import {
-  chunksOf,
   anySignal,
+  bytesToHex,
+  chunksOf,
   collect,
   Emitter,
-  KeyedSemaphore,
+  hexToBytes,
   isIntegerInRange,
+  KeyedSemaphore,
   List,
   partitionPoint,
   Pool,
@@ -141,6 +143,11 @@ untilAborted(name, 1000);
 anySignal(ac);
 // @ts-expect-error the result may be undefined
 const required: AbortSignal = anySignal(ac.signal);
+const decoded: Uint8Array | null = hexToBytes('00ff');
+const hex: string = bytesToHex(decoded ?? new Uint8Array(0));
+
+// @ts-expect-error hex text is decoded with hexToBytes first
+bytesToHex(hex);
 // @ts-expect-error the payload is required
 ee.emit('name');
 // @ts-expect-error the wrapper keeps the original argument types
