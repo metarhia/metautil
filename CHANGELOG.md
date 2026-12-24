@@ -137,6 +137,8 @@ different reason:
   `ArrayBuffer` or `SharedArrayBuffer` of any realm, `null` for other values
 - Added `isPlainObject`: objects with a `null` or `Object.prototype` prototype,
   including objects created in another realm
+- Added `hasExactKeys`: a plain object has exactly the given own enumerable
+  keys, in any order
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 

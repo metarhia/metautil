@@ -58,6 +58,7 @@ const EXPORTS = [
   'generateUUID',
   'getSignature',
   'getX509names',
+  'hasExactKeys',
   'hashPassword',
   'hexToBytes',
   'httpApiCall',

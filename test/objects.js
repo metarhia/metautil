@@ -552,3 +552,108 @@ test('isPlainObject: a proxy is judged by its traps', () => {
   revoke();
   assert.throws(() => metautil.isPlainObject(proxy), TypeError);
 });
+
+const { hasExactKeys } = metautil;
+
+test('hasExactKeys: the same keys in any order', () => {
+  const names = ['id', 'type', 'data'];
+  assert.strictEqual(hasExactKeys({ id: 1, type: 2, data: 3 }, names), true);
+  assert.strictEqual(hasExactKeys({ data: 3, id: 1, type: 2 }, names), true);
+  const empty = { type: undefined, data: null, id: 0 };
+  assert.strictEqual(hasExactKeys(empty, names), true);
+  assert.strictEqual(hasExactKeys({ 1: 'a', 0: 'b' }, ['0', '1']), true);
+  assert.strictEqual(hasExactKeys({}, []), true);
+  assert.strictEqual(hasExactKeys(Object.create(null), []), true);
+  assert.deepStrictEqual(names, ['id', 'type', 'data']);
+});
+
+test('hasExactKeys: extra and missing keys', () => {
+  const names = ['id', 'type'];
+  assert.strictEqual(hasExactKeys({ id: 1, type: 2, data: 3 }, names), false);
+  assert.strictEqual(hasExactKeys({ id: 1 }, names), false);
+  assert.strictEqual(hasExactKeys({ id: 1, data: 3 }, names), false);
+  assert.strictEqual(hasExactKeys({}, names), false);
+  assert.strictEqual(hasExactKeys({ id: 1 }, []), false);
+  assert.strictEqual(hasExactKeys({ ID: 1, type: 2 }, names), false);
+});
+
+test('hasExactKeys: an own __proto__ key is a key', () => {
+  const value = JSON.parse('{"__proto__":1}');
+  assert.strictEqual(Object.getPrototypeOf(value), Object.prototype);
+  assert.strictEqual(hasExactKeys(value, ['__proto__']), true);
+  assert.strictEqual(hasExactKeys(value, []), false);
+  assert.strictEqual(hasExactKeys({}, ['__proto__']), false);
+  const pair = JSON.parse('{"__proto__":1,"id":2}');
+  assert.strictEqual(hasExactKeys(pair, ['id']), false);
+  assert.strictEqual(hasExactKeys(pair, ['id', '__proto__']), true);
+});
+
+test('hasExactKeys: inherited properties do not count', () => {
+  assert.strictEqual(hasExactKeys({}, ['toString']), false);
+  assert.strictEqual(hasExactKeys({ id: 1 }, ['constructor']), false);
+  assert.strictEqual(hasExactKeys({ constructor: 1 }, ['constructor']), true);
+  const source = 'Object.prototype.id = 1; ({ type: 2 })';
+  const foreign = vm.runInNewContext(source);
+  assert.strictEqual(foreign.id, 1);
+  assert.strictEqual(hasExactKeys(foreign, ['id']), false);
+  assert.strictEqual(hasExactKeys(foreign, ['type', 'id']), false);
+  assert.strictEqual(hasExactKeys(foreign, ['type']), true);
+  const child = Object.create({ id: 1 });
+  child.type = 2;
+  assert.strictEqual(hasExactKeys(child, ['type']), false);
+});
+
+test('hasExactKeys: ignore symbol and non-enumerable keys', () => {
+  const symbol = Symbol('extra');
+  const value = { id: 1, [symbol]: 2 };
+  Object.defineProperty(value, 'hidden', { value: 3, enumerable: false });
+  assert.strictEqual(hasExactKeys(value, ['id']), true);
+  assert.strictEqual(hasExactKeys(value, ['id', 'hidden']), false);
+  value.type = 4;
+  assert.strictEqual(hasExactKeys(value, ['id', 'hidden']), false);
+  assert.strictEqual(hasExactKeys(value, ['id', 'type']), true);
+});
+
+test('hasExactKeys: getters are not invoked', () => {
+  let calls = 0;
+  const value = {
+    get id() {
+      calls++;
+      return 1;
+    },
+  };
+  assert.strictEqual(hasExactKeys(value, ['id']), true);
+  assert.strictEqual(hasExactKeys(value, ['type']), false);
+  assert.strictEqual(calls, 0);
+});
+
+test('hasExactKeys: only plain objects', () => {
+  class Example {
+    id = 1;
+  }
+  const array = ['a'];
+  const values = [null, undefined, 'id', 1, array, new Example(), new Map()];
+  for (const value of values) {
+    assert.strictEqual(hasExactKeys(value, []), false);
+    assert.strictEqual(hasExactKeys(value, ['id']), false);
+    assert.strictEqual(hasExactKeys(value, ['0']), false);
+  }
+  const date = new Date();
+  date.id = 1;
+  assert.strictEqual(hasExactKeys(date, ['id']), false);
+  const foreign = vm.runInNewContext('({ id: 1, type: 2 })');
+  assert.strictEqual(hasExactKeys(foreign, ['type', 'id']), true);
+  const bare = Object.assign(Object.create(null), { id: 1 });
+  assert.strictEqual(hasExactKeys(bare, ['id']), true);
+});
+
+test('hasExactKeys: repeated names never hide a missing key', () => {
+  const repeated = ['id', 'id'];
+  assert.strictEqual(hasExactKeys({ id: 1 }, repeated), false);
+  assert.strictEqual(hasExactKeys({ id: 1, extra: 2 }, repeated), true);
+  assert.strictEqual(hasExactKeys({ extra: 1, other: 2 }, repeated), false);
+  const names = ['id', 'type', 'id'];
+  assert.strictEqual(hasExactKeys({ id: 1, type: 2 }, names), false);
+  assert.strictEqual(hasExactKeys({ id: 1, a: 2, b: 3 }, names), false);
+  assert.strictEqual(hasExactKeys({ id: 1, type: 2, a: 3 }, names), true);
+});

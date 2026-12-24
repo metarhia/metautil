@@ -817,6 +817,18 @@ const isPlainObject = (value) => {
   return isForeignObjectPrototype(prototype);
 };
 
+const isEnumerable = Object.prototype.propertyIsEnumerable;
+
+// The count check is exact only for distinct names
+const hasExactKeys = (value, names) => {
+  if (!isPlainObject(value)) return false;
+  if (Object.keys(value).length !== names.length) return false;
+  for (let i = 0; i < names.length; i++) {
+    if (!isEnumerable.call(value, names[i])) return false;
+  }
+  return true;
+};
+
 const flatObject = (source, fields = []) => {
   const target = {};
   const keys = Object.keys(source);
@@ -3779,6 +3791,7 @@ export {
   jsonParse,
   isHashObject,
   isPlainObject,
+  hasExactKeys,
   flatObject,
   unflatObject,
   getSignature,

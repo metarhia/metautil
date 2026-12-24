@@ -7,6 +7,7 @@ import {
   collect,
   concatBytes,
   Emitter,
+  hasExactKeys,
   hexToBytes,
   isIntegerInRange,
   isPlainObject,
@@ -213,3 +214,9 @@ if (isPlainObject(parsed)) {
 }
 // @ts-expect-error fields of unknown input are not readable before the check
 void parsed.count;
+
+const PACKET_FIELDS = ['type', 'id'] as const;
+const exact: boolean = hasExactKeys(parsed, PACKET_FIELDS);
+void exact;
+// @ts-expect-error field names are strings
+hasExactKeys(parsed, [1, 2]);

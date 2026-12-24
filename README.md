@@ -494,6 +494,12 @@ isIntegerInRange(5, -Infinity); // true: any safe integer
   `isHashObject` accepts any non-array object, so a `Date`, a `Map` and class
   instances pass it and fail `isPlainObject`. Only the prototype is examined.
   A `Proxy` answers through its traps, and an error they throw propagates.
+- `hasExactKeys(value: unknown, names: ReadonlyArray<string>): boolean` —
+  `true` when `value` passes `isPlainObject` and its own enumerable string
+  keys are exactly `names`, in any order. Symbol keys, non-enumerable and
+  inherited properties do not count. `names` must hold distinct strings: a
+  repeated name is `false` for the exact object and `true` for an object
+  with one unknown key per repeat. A missing name is always `false`.
 - `flatObject(source: Dictionary, fields?: Strings): Dictionary`
 - `unflatObject(source: Dictionary, fields: Strings): Dictionary`
 - `getSignature(method: Function): Strings`
