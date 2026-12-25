@@ -229,6 +229,8 @@ export type DeepReadonly<T> = T extends Primitive | NotFrozen
   : T extends object
     ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
     : T;
+// For data: follows enumerable properties with string keys and calls accessors.
+// What is under symbol keys and non-enumerable properties is not frozen
 export function deepFreeze<T>(value: T): DeepReadonly<T>;
 export function flatObject(source: Dictionary, fields?: Strings): Dictionary;
 export function unflatObject(source: Dictionary, fields: Strings): Dictionary;

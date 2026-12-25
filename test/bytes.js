@@ -744,3 +744,154 @@ test('Bytes: toBytes returns null for a detached buffer', () => {
   assert.equal(toBytes(bytes), bytes);
   assert.equal(bytes.length, 0);
 });
+
+const FILENAME = require.resolve('../lib/bytes.js');
+const DECODERS = [
+  [Uint8Array, 'fromBase64'],
+  [Uint8Array, 'fromHex'],
+];
+const ENCODERS = [
+  [Uint8Array.prototype, 'toBase64'],
+  [Uint8Array.prototype, 'toHex'],
+];
+
+// The codecs as they load on a platform without some of its own codecs
+const loadCodecs = ({ hasBuffer, hasDecoders, hasEncoders }) => {
+  const hidden = hasDecoders ? [] : DECODERS.slice();
+  if (!hasEncoders) hidden.push(...ENCODERS);
+  if (!hasBuffer) hidden.push([globalThis, 'Buffer']);
+  const saved = [];
+  for (const [owner, name] of hidden) {
+    const descriptor = Object.getOwnPropertyDescriptor(owner, name);
+    if (descriptor === undefined) continue;
+    saved.push([owner, name, descriptor]);
+    delete owner[name];
+  }
+  const cached = require.cache[FILENAME];
+  delete require.cache[FILENAME];
+  try {
+    return require(FILENAME);
+  } finally {
+    require.cache[FILENAME] = cached;
+    for (const [owner, name, descriptor] of saved) {
+      Object.defineProperty(owner, name, descriptor);
+    }
+  }
+};
+
+const PLATFORMS = [
+  ['no native codec', {}],
+  ['Buffer', { hasBuffer: true }],
+];
+if (typeof Uint8Array.fromBase64 === 'function') {
+  PLATFORMS.push(
+    ['Uint8Array methods', { hasDecoders: true, hasEncoders: true }],
+    [
+      'Buffer and Uint8Array methods',
+      { hasBuffer: true, hasDecoders: true, hasEncoders: true },
+    ],
+    // A polyfill may add only the methods that a page uses
+    ['only the decoders of Uint8Array', { hasDecoders: true }],
+  );
+}
+
+const isOwnBytes = (bytes) =>
+  isPlainBytes(bytes) &&
+  bytes.byteOffset === 0 &&
+  bytes.buffer.byteLength === bytes.length;
+
+// Around the length where the native decoders take over, and far from it
+const SIZES = [0, 1, 2, 3, 31, 32, 126, 127, 128, 129, 130, 190, 191, 192];
+SIZES.push(193, 194, 195, 1000, 1001, 1002, 70000);
+
+for (const [name, platform] of PLATFORMS) {
+  const codecs = loadCodecs(platform);
+
+  test(`Bytes: codecs with ${name} round trip`, () => {
+    const random = createRandom(6);
+    for (const size of SIZES) {
+      const bytes = randomBytes(random, size);
+      const source = Buffer.from(bytes);
+      const hex = codecs.bytesToHex(bytes);
+      const text = codecs.bytesToBase64url(bytes);
+      assert.equal(hex === source.toString('hex'), true, `hex ${size}`);
+      assert.equal(text === source.toString('base64url'), true, `${size}`);
+      const fromHex = codecs.hexToBytes(hex);
+      const fromText = codecs.base64urlToBytes(text);
+      assert.equal(sameBytes(fromHex, bytes), true, `hex ${size}`);
+      assert.equal(sameBytes(fromText, bytes), true, `base64url ${size}`);
+      assert.equal(isOwnBytes(fromHex), true, `hex ${size}`);
+      assert.equal(isOwnBytes(fromText), true, `base64url ${size}`);
+    }
+  });
+
+  test(`Bytes: encoders with ${name} read any Uint8Array`, () => {
+    const shared = new Uint8Array(new SharedArrayBuffer(3), 1);
+    shared.set([251, 255]);
+    const foreign = vm.runInNewContext('new Uint8Array([251, 255])');
+    const part = Uint8Array.of(9, 251, 255, 9).subarray(1, 3);
+    for (const bytes of [shared, foreign, part, Buffer.from([251, 255])]) {
+      assert.equal(codecs.bytesToHex(bytes), 'fbff');
+      assert.equal(codecs.bytesToBase64url(bytes), '-_8');
+    }
+    const detached = new Uint8Array(8);
+    detach(detached.buffer);
+    assert.equal(codecs.bytesToHex(detached), '');
+    assert.equal(codecs.bytesToBase64url(detached), '');
+    for (const value of NOT_BYTES) {
+      const { bytesToHex: toHex, bytesToBase64url: toText } = codecs;
+      const name = 'TypeError';
+      const message = 'bytesToHex expects a Uint8Array';
+      assert.throws(() => toHex(value), { name, message });
+      const expected = 'bytesToBase64url expects a Uint8Array';
+      assert.throws(() => toText(value), { name, message: expected });
+    }
+  });
+
+  test(`Bytes: decoders with ${name} refuse other texts of any length`, () => {
+    const wrong = ['=', '==', '+', '/', ' ', '\n', '.', '\u0000', '\u0130'];
+    wrong.push('\u0141', '\uff21', '\ud83d\ude00', '%3D', 'AA==', '\u00e9');
+    const isRefused = (decode, text, part, at) => {
+      const { length } = text;
+      const inserted = `${text.slice(0, at)}${part}${text.slice(at)}`;
+      const written = inserted.slice(0, at + part.length);
+      const replaced = `${written}${text.slice(at + part.length)}`;
+      const isShort = at + part.length > length;
+      if (!isShort && decode(replaced) !== null) return false;
+      return decode(inserted) === null;
+    };
+    for (const length of [4, 40, 256, 258, 260, 400, 4000]) {
+      const text = 'Qk'.repeat(length / 2);
+      const hex = 'a5'.repeat(length / 2);
+      for (const part of wrong) {
+        for (const at of [0, 1, length / 2, length - 1, length]) {
+          const where = JSON.stringify({ part, at, length });
+          const { base64urlToBytes: fromText, hexToBytes: fromHex } = codecs;
+          assert.equal(isRefused(fromText, text, part, at), true, where);
+          assert.equal(isRefused(fromHex, hex, part, at), true, where);
+        }
+      }
+      assert.equal(codecs.hexToBytes(hex.toUpperCase()), null);
+      assert.equal(codecs.hexToBytes(`${hex}A5`), null);
+      assert.equal(codecs.hexToBytes(`${hex}a`), null);
+      const whole = 'A'.repeat(length - (length % 4));
+      assert.equal(codecs.base64urlToBytes(`${whole}A`), null);
+      assert.equal(codecs.base64urlToBytes(`${whole}AB`), null);
+      assert.equal(codecs.base64urlToBytes(`${whole}AAB`), null);
+      assert.notEqual(codecs.base64urlToBytes(`${whole}AQ`), null);
+      assert.notEqual(codecs.base64urlToBytes(`${whole}AAE`), null);
+    }
+    for (const value of NOT_TEXT) {
+      assert.equal(codecs.base64urlToBytes(value), null);
+      assert.equal(codecs.hexToBytes(value), null);
+    }
+  });
+}
+
+test('Bytes: toBytes refuses a buffer that names itself otherwise', () => {
+  for (const value of ['Other', 'SharedArrayBuffer', 'DataView', 1]) {
+    const buffer = new ArrayBuffer(2);
+    Object.defineProperty(buffer, Symbol.toStringTag, { value });
+    assert.equal(toBytes(buffer), null);
+  }
+});

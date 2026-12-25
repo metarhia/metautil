@@ -660,6 +660,16 @@ test('hasExactKeys: repeated names never hide a missing key', () => {
   assert.strictEqual(hasExactKeys({ id: 1, type: 2, a: 3 }, names), true);
 });
 
+test('hasExactKeys: the order of keys does not matter', () => {
+  const value = { id: 1, type: 2, name: 3 };
+  assert.strictEqual(hasExactKeys(value, ['id', 'type', 'name']), true);
+  assert.strictEqual(hasExactKeys(value, ['id', 'name', 'type']), true);
+  assert.strictEqual(hasExactKeys(value, ['name', 'type', 'id']), true);
+  assert.strictEqual(hasExactKeys(value, ['id', 'type', 'other']), false);
+  assert.strictEqual(hasExactKeys(value, ['id', 'type', 'type']), true);
+  assert.strictEqual(hasExactKeys({ 0: 1, 1: 2 }, [0, 1]), true);
+});
+
 const { deepFreeze } = metautil;
 
 test('deepFreeze: freeze nested objects and arrays in place', () => {
@@ -734,35 +744,121 @@ test('deepFreeze: walk an object that is already frozen', () => {
   assert.strictEqual(Object.isFrozen(sealed.child), true);
 });
 
-test('deepFreeze: follow symbol keys and non-enumerable properties', () => {
+test('deepFreeze: do not walk again what an earlier call has frozen', () => {
+  let count = 0;
+  const handler = {
+    ownKeys(target) {
+      count++;
+      return Reflect.ownKeys(target);
+    },
+  };
+  const part = new Proxy({ child: { n: 1 } }, handler);
+  const first = deepFreeze({ part, list: [part] });
+  assert.strictEqual(count > 0, true);
+  count = 0;
+  assert.strictEqual(deepFreeze(first), first);
+  const fresh = { n: 2 };
+  const second = deepFreeze({ part: first.part, list: first.list, fresh });
+  assert.strictEqual(count, 0);
+  assert.strictEqual(Object.isFrozen(second), true);
+  assert.strictEqual(Object.isFrozen(fresh), true);
+});
+
+test('deepFreeze: a frozen object with a mutable one inside is walked', () => {
+  const part = deepFreeze({ list: [{ n: 1 }] });
+  const live = Object.setPrototypeOf({ n: 2 }, { type: 'live' });
+  const mixed = { live, child: {} };
+  deepFreeze(mixed);
+  assert.strictEqual(Object.isFrozen(live), false);
+  const inner = { deep: { n: 3 } };
+  const outer = Object.freeze({ part, mixed, middle: Object.freeze([inner]) });
+  assert.strictEqual(deepFreeze(outer), outer);
+  assert.strictEqual(Object.isFrozen(inner), true);
+  assert.strictEqual(Object.isFrozen(inner.deep), true);
+  Object.setPrototypeOf(live, null);
+  deepFreeze(outer);
+  assert.strictEqual(Object.isFrozen(live), true);
+});
+
+test('deepFreeze: a cycle is remembered only when it is complete', () => {
+  let count = 0;
+  const handler = {
+    ownKeys(target) {
+      count++;
+      return Reflect.ownKeys(target);
+    },
+  };
+  const live = Object.setPrototypeOf({}, { type: 'live' });
+  const createCycle = (last) => {
+    const start = {};
+    const end = new Proxy({ start, last }, handler);
+    start.end = end;
+    start.self = start;
+    return start;
+  };
+  const complete = createCycle({ n: 1 });
+  deepFreeze(complete);
+  assert.strictEqual(Object.isFrozen(complete.end.last), true);
+  count = 0;
+  deepFreeze(complete);
+  assert.strictEqual(count, 0);
+  const partial = createCycle(live);
+  deepFreeze(partial);
+  assert.strictEqual(Object.isFrozen(partial.end), true);
+  Object.setPrototypeOf(live, Object.prototype);
+  deepFreeze(partial);
+  assert.strictEqual(Object.isFrozen(live), true);
+});
+
+test('deepFreeze: look again at an object that was left as is', () => {
+  const live = Object.setPrototypeOf({ child: { n: 1 } }, { type: 'live' });
+  const value = { list: [live] };
+  deepFreeze(value);
+  assert.strictEqual(Object.isFrozen(live), false);
+  Object.setPrototypeOf(live, Object.prototype);
+  deepFreeze(value);
+  assert.strictEqual(Object.isFrozen(live), true);
+  assert.strictEqual(Object.isFrozen(live.child), true);
+});
+
+test('deepFreeze: a failed call is not remembered as complete', () => {
+  let isFailing = true;
+  const handler = {
+    preventExtensions(target) {
+      if (isFailing) throw new Error('trap');
+      return Reflect.preventExtensions(target);
+    },
+  };
+  const target = { n: 1 };
+  const value = { list: [new Proxy(target, handler), { child: { n: 2 } }] };
+  assert.throws(() => deepFreeze(value), { message: 'trap' });
+  isFailing = false;
+  deepFreeze(value);
+  assert.strictEqual(Object.isFrozen(target), true);
+});
+
+test('deepFreeze: symbol keys and hidden properties are not followed', () => {
   const key = Symbol('key');
   const bySymbol = { n: 1 };
   const hidden = { n: 2 };
   const value = { [key]: bySymbol };
   Object.defineProperty(value, 'hidden', { value: hidden, enumerable: false });
   deepFreeze(value);
-  assert.strictEqual(Object.isFrozen(bySymbol), true);
-  assert.strictEqual(Object.isFrozen(hidden), true);
+  assert.strictEqual(Object.isFrozen(value), true);
+  assert.strictEqual(Object.isFrozen(bySymbol), false);
+  assert.strictEqual(Object.isFrozen(hidden), false);
 });
 
-test('deepFreeze: do not call accessors', () => {
-  let calls = 0;
+test('deepFreeze: an accessor is read like data', () => {
   const produced = { n: 1 };
   const value = {
     get lazy() {
-      calls++;
       return produced;
-    },
-    set lazy(next) {
-      calls++;
     },
   };
   deepFreeze(value);
-  assert.strictEqual(calls, 0);
   assert.strictEqual(Object.isFrozen(value), true);
-  assert.strictEqual(Object.isFrozen(produced), false);
-  assert.strictEqual(value.lazy, produced);
-  assert.strictEqual(calls, 1);
+  assert.strictEqual(Object.isFrozen(produced), true);
 });
 
 test('deepFreeze: leave typed arrays and DataView as is', () => {

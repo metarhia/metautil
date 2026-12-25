@@ -130,7 +130,8 @@ different reason:
 - Added `bytesToHex` and `hexToBytes`: strict lowercase hex codec for
   `Uint8Array`, the decoder returns `null` for malformed text
 - Added `bytesToBase64url` and `base64urlToBytes`: unpadded base64url codec
-  for `Uint8Array`, the decoder accepts only the canonical text, else `null`
+  for `Uint8Array`, the decoder accepts only the canonical text, else `null`.
+  Both codecs use the methods of `Uint8Array` or `Buffer` where they exist
 - Added `concatBytes`: joins `Uint8Array` parts into a new array and throws
   `TypeError` for any other part
 - Added `toBytes`: zero-copy `Uint8Array` over a typed array, `DataView`,
@@ -147,7 +148,9 @@ different reason:
   IPv4 address or an IPv6 `/64` network, the same for a mapped IPv4 address
 - Added `deepFreeze`: freezes nested plain objects and arrays, safe for
   cycles, shared references and deep nesting, and leaves class instances and
-  live objects such as timers and signals as they are
+  live objects such as timers and signals as they are. It is for data: objects
+  under symbol keys and in non-enumerable properties are not frozen, accessors
+  may be called
 - Added `resolveRange`: applies the result of `parseRange` to a resource
   size and returns inclusive byte positions, or `null` when none is selected
 - `parseRange` returns `{}` for a unit other than `bytes`, for several ranges

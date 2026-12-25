@@ -338,8 +338,10 @@ const parseKey = (text) => {
 };
 ```
 
-The base64url codec uses no `Buffer`, `btoa` or `atob`: it runs unchanged in
-the browser and encodes large inputs in one pass.
+The hex and base64url codecs use what the platform has: the `toBase64`,
+`fromBase64`, `toHex` and `fromHex` methods of `Uint8Array`, or `Buffer` in
+Node.js. Without them the same results come from JavaScript, in older browsers
+for example. The choice is made once, when the module is loaded.
 
 `toBytes` never copies: the result shares memory with `data`. It never throws
 and returns `null` for a detached buffer. Like the other functions it reads
@@ -582,13 +584,16 @@ isIntegerInRange(5, -Infinity); // true: any safe integer
   plain object and array reachable through them, in place, and returns it.
   Plain is what `isPlainObject` accepts. Cycles and shared references are
   visited once, a deep structure does not overflow the stack, and an object
-  that is already frozen is still walked. Symbol keys and non-enumerable
-  properties are followed, accessors are not called. Anything else is left
-  as is and not visited: class instances, `Map`, `Set`, `Date`, typed arrays,
-  functions, module namespaces, `process.env` and live objects such as timers
-  and signals, which stop working when frozen. The exports of a CommonJS
-  module are usually a plain object: do not pass a value that holds them. A
-  primitive is returned unchanged.
+  that is already frozen is still walked, unless an earlier `deepFreeze` has
+  frozen everything in it. The value is data, as from `JSON.parse`: only
+  enumerable properties with string keys are read and followed. An object
+  under a symbol key or in a non-enumerable property is not frozen, and an
+  accessor may be called, so do not pass objects that compute their parts.
+  Anything else is left as is and not visited: class instances, `Map`, `Set`,
+  `Date`, typed arrays, functions, module namespaces, `process.env` and live
+  objects such as timers and signals, which stop working when frozen. The
+  exports of a CommonJS module are usually a plain object: do not pass a value
+  that holds them. A primitive is returned unchanged.
 - `flatObject(source: Dictionary, fields?: Strings): Dictionary`
 - `unflatObject(source: Dictionary, fields: Strings): Dictionary`
 - `getSignature(method: Function): Strings`
