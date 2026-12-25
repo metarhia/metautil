@@ -379,7 +379,13 @@ const domains = getX509names(x509);
 - `parseMonth(s: string): number`
 - `parseDay(s: string): number`
 - `parseEvery(s?: string): Every`
-- `nextEvent(every: Every, date?: Date): number`
+- `isEventDay(every: Every, date?: Date): boolean` — the year, month, day and
+  weekday of `every` match the UTC day of `date`. The time does not matter
+- `nextEvent(every: Every, date?: Date): number` — milliseconds from `date` to
+  the event on the same UTC day, `-1` when it has passed. `0` is both "now"
+  and "on another day": `isEventDay` with the same `date` tells them apart.
+  Minutes without an hour, as in `:05`, come every hour, so at 23:30 the event
+  is at 00:05 of the next day, or `-1` when `every` does not match that day
 
 ## Error utilities
 

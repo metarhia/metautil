@@ -714,6 +714,8 @@ const duration = (s) => {
   return result * 1000;
 };
 
+const HOUR_MS = DURATION_UNITS.h * 1000;
+
 const twoDigit = (n) => n.toString().padStart(2, '0');
 
 const nowDate = (date = new Date()) => {
@@ -809,27 +811,31 @@ const parseEvery = (s = '') => {
   return { YY, MM, DD, wd, hh, mm, ms: ms > 0 ? ms * 1000 : -1 };
 };
 
-const nextEvent = (ev, d = new Date()) => {
-  let ms = 0;
+// 1 on the day of the event, -1 when that day has passed, 0 on any other
+const matchDay = (ev, d) => {
   const Y = d.getUTCFullYear();
   const M = d.getUTCMonth() + 1;
   const D = d.getUTCDate();
   const w = d.getUTCDay() + 1;
+  if (ev.YY > -1 && ev.YY !== Y) return ev.YY < Y ? -1 : 0;
+  if (ev.MM > -1 && ev.MM !== M) return ev.MM < M ? -1 : 0;
+  if (ev.DD > -1 && ev.DD !== D) return ev.DD < D ? -1 : 0;
+  return ev.wd > -1 && ev.wd !== w ? 0 : 1;
+};
+
+const isEventDay = (every, date = new Date()) => matchDay(every, date) === 1;
+
+const nextEvent = (ev, d = new Date()) => {
+  const day = matchDay(ev, d);
+  if (day !== 1) return day;
+
+  let ms = 0;
   const h = d.getUTCHours();
   const m = d.getUTCMinutes();
-
-  const iY = ev.YY > -1;
-  const iM = ev.MM > -1;
-  const iD = ev.DD > -1;
-  const iw = ev.wd > -1;
   const ih = ev.hh > -1;
   const im = ev.mm > -1;
   const ims = ev.ms > -1;
 
-  if (iY && ev.YY !== Y) return ev.YY < Y ? -1 : 0;
-  if (iM && ev.MM !== M) return ev.MM < M ? -1 : 0;
-  if (iD && ev.DD !== D) return ev.DD < D ? -1 : 0;
-  if (iw && ev.wd !== w) return 0;
   const hourPassed = ev.hh < h;
   const minutePassed = ev.hh === h && im && ev.mm < m;
   if (ih && (hourPassed || minutePassed)) return -1;
@@ -839,7 +845,11 @@ const nextEvent = (ev, d = new Date()) => {
 
   ms *= 1000;
   if (ims) ms += ev.ms;
-  return ms;
+  if (ms >= 0) return ms;
+  // Only minutes without an hour are behind here: they come again in the next
+  // hour, unless the day of the event ends before it
+  const nextHour = new Date(d.getTime() + HOUR_MS);
+  return isEventDay(ev, nextHour) ? ms + HOUR_MS : -1;
 };
 
 // objects.js
@@ -4057,6 +4067,7 @@ export {
   parseMonth,
   parseDay,
   parseEvery,
+  isEventDay,
   nextEvent,
   makePrivate,
   protect,

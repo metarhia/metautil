@@ -116,6 +116,7 @@ type Every = {
 
 export type { Every };
 
+export function isEventDay(every: Every, date?: Date): boolean;
 export function nextEvent(every: Every, date?: Date): number;
 
 // Submodule: error
