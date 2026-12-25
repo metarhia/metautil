@@ -10,6 +10,7 @@ import {
   deepFreeze,
   concatBytes,
   Emitter,
+  errorToLog,
   hasExactKeys,
   hexToBytes,
   ipNetwork,
@@ -28,6 +29,7 @@ import {
   throttle,
   timeoutify,
   toBytes,
+  toLogLine,
   TokenBucket,
   trimOldest,
   UnrolledList,
@@ -275,3 +277,8 @@ void partLength;
 resolveRange('bytes=0-99', 1000);
 // @ts-expect-error the size is required
 resolveRange({ start: 0 });
+
+const logLines: string[] = [toLogLine('text'), toLogLine('text', 1000)];
+logLines.push(errorToLog(new Error('text')), errorToLog(null));
+// @ts-expect-error only text has a line
+toLogLine(1);

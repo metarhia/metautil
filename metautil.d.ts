@@ -149,6 +149,10 @@ export class DomainError extends Error {
 
 export function isError(instance: object): boolean;
 
+// Submodule: log
+
+export function errorToLog(value: unknown): string;
+
 // Submodule: file system
 
 export function exists(path: string): Promise<boolean>;
@@ -422,6 +426,7 @@ export function snakeToCamel(s: string): string;
 export function isConstant(s: string): boolean;
 export function fileExt(fileName: string): string;
 export function trimLines(s: string): string;
+export function toLogLine(text: string, limit?: number): string;
 
 // Submodule: units
 
