@@ -2494,11 +2494,13 @@ const TOKEN_SCALE = 1000;
 const CLOCK_RESET_MS = 60000;
 
 class TokenBucket {
-  #rate;
-  #capacity;
-  #limit;
-  #level;
-  #time;
+  // Any fraction: V8 then keeps the fields that `take` reads as doubles. A
+  // field that starts as undefined is slower to read and to write
+  #rate = 0.5;
+  #limit = 0.5;
+  #level = 0.5;
+  #time = 0;
+  #capacity = 0;
 
   constructor({ rate, capacity, now = Date.now() }) {
     if (!Number.isFinite(rate) || rate <= 0) {
@@ -2539,16 +2541,18 @@ class TokenBucket {
     // An earlier time adds nothing. It becomes the new reference only after
     // a clock reset, or the same interval would be refilled again
     const elapsed = now - this.#time;
-    if (elapsed > 0 || elapsed < -CLOCK_RESET_MS) this.#time = now;
-    const refilled = this.#level + Math.max(0, elapsed) * this.#rate;
-    const level = Math.min(this.#limit, refilled);
-    const need = cost * TOKEN_SCALE;
-    if (need > level) {
-      this.#level = level;
-      return false;
+    let level = this.#level;
+    if (elapsed > 0) {
+      this.#time = now;
+      level += elapsed * this.#rate;
+      if (level > this.#limit) level = this.#limit;
+    } else if (elapsed < -CLOCK_RESET_MS) {
+      this.#time = now;
     }
-    this.#level = level - need;
-    return true;
+    const left = level - cost * TOKEN_SCALE;
+    const isTaken = left >= 0;
+    this.#level = isTaken ? left : level;
+    return isTaken;
   }
 }
 
