@@ -3922,33 +3922,25 @@ class Struct {
   }
 }
 
-// browser.js
+// random.js
 
-const UINT32_MAX = 0xffffffff;
-const BUF_LEN = 1024;
-const BUF_SIZE = BUF_LEN * Uint32Array.BYTES_PER_ELEMENT;
+const UINT32_RANGE = 0x100000000;
+const RANDOM_BYTES = 1024 * Uint32Array.BYTES_PER_ELEMENT;
 
-const randomBuffer = crypto.getRandomValues(new Uint8Array(BUF_SIZE));
-
-const randomPrefetcher = {
-  buf: randomBuffer,
-  view: new DataView(
-    randomBuffer.buffer,
-    randomBuffer.byteOffset,
-    randomBuffer.byteLength,
-  ),
-  pos: 0,
-  next() {
-    const { buf, view, pos } = this;
-    let start = pos;
-    if (start === buf.length) {
-      start = 0;
-      crypto.getRandomValues(buf);
+// Fractions from a block of random bytes. Platforms differ only in `fill`
+const createRandomSource = (fill) => {
+  const bytes = new Uint8Array(RANDOM_BYTES);
+  const view = new DataView(bytes.buffer);
+  let pos = RANDOM_BYTES;
+  return () => {
+    if (pos === RANDOM_BYTES) {
+      fill(bytes);
+      pos = 0;
     }
-    const rnd = view.getUint32(start, true) / (UINT32_MAX + 1);
-    this.pos = start + Uint32Array.BYTES_PER_ELEMENT;
-    return rnd;
-  },
+    const fraction = view.getUint32(pos, true) / UINT32_RANGE;
+    pos += Uint32Array.BYTES_PER_ELEMENT;
+    return fraction;
+  };
 };
 
 const toRange = (rnd, min, max) => {
@@ -3959,15 +3951,13 @@ const toRange = (rnd, min, max) => {
   return a + Math.floor(rnd * (b - a + 1));
 };
 
-const cryptoRandom = (min, max) => {
-  const rnd = randomPrefetcher.next();
-  return toRange(rnd, min, max);
-};
+// browser.js
 
-const random = (min, max) => {
-  const rnd = Math.random();
-  return toRange(rnd, min, max);
-};
+const nextRandom = createRandomSource((bytes) => crypto.getRandomValues(bytes));
+
+const cryptoRandom = (min, max) => toRange(nextRandom(), min, max);
+
+const random = (min, max) => toRange(Math.random(), min, max);
 
 const generateUUID = () => crypto.randomUUID();
 
