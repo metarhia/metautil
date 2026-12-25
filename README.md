@@ -378,8 +378,18 @@ const domains = getX509names(x509);
 - `nowDateTimeUTC(date?: Date, timeSep?: string): string`
 - `parseMonth(s: string): number`
 - `parseDay(s: string): number`
-- `parseEvery(s?: string): Every`
-- `nextEvent(every: Every, date?: Date): number`
+- `parseEvery(s?: string): Every` — a year has four digits. Use a unit for
+  intervals (`120m`, `365d`) and an ordinal for the day (`July 1st`).
+  The first three letters identify an English month or weekday
+- `isEventDay(every: Every, date?: Date): boolean` — the year, month, day and
+  weekday of `every` match the UTC day of `date`. The time does not matter
+- `nextEvent(every: Every, date?: Date): number` — milliseconds from `date` to
+  the event on the same UTC day, `-1` when it has passed. `0` is both "now"
+  and "on another day": `isEventDay` with the same `date` tells them apart.
+  A clock time is due at the start of the specified minute and remains due
+  throughout that minute. An interval alone counts from `date`.
+  Minutes without an hour, as in `:05`, come every hour, so at 23:30 the event
+  is at 00:05 of the next day, or `-1` when `every` does not match that day
 
 ## Error utilities
 

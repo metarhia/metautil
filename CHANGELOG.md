@@ -107,6 +107,11 @@ different reason:
 - Removed unreachable checks in `Pool` release
 - Made `httpApiCall` tests local; live API tests opt-in: `METAUTIL_LIVE_TESTS`
 - Removed tests that asserted nothing or duplicated other tests
+- Added `isEventDay`: tells the day of an event from another day, for both of
+  which `nextEvent` can return `0`
+- Fixed `nextEvent` for minutes without an hour: `:05` at 12:30 gives the
+  time to 13:05 instead of a negative number, or `-1` when the day of the
+  event ends before that
 - Added `KeyedSemaphore`: a `Semaphore` per key, created on first use and
   forgotten when the key has no holders, with default options for all keys
   and optional options per key

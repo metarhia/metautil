@@ -70,6 +70,7 @@ const EXPORTS = [
   'ipToInt',
   'isConstant',
   'isError',
+  'isEventDay',
   'isFirstLetter',
   'isFirstLower',
   'isFirstUpper',
