@@ -50,6 +50,7 @@ const EXPORTS = [
   'directoryExists',
   'duration',
   'ensureDirectory',
+  'errorToLog',
   'exists',
   'fileExists',
   'fileExt',
@@ -116,6 +117,7 @@ const EXPORTS = [
   'toBool',
   'toBytes',
   'toCamel',
+  'toLogLine',
   'toLower',
   'toLowerCamel',
   'toUpperCamel',
@@ -130,6 +132,7 @@ const EXPORTS = [
 ];
 
 const NODE_ONLY = [
+  'errorToLog',
   'hashPassword',
   'validatePassword',
   'receiveBody',

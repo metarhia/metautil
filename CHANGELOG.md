@@ -112,6 +112,9 @@ different reason:
 - Fixed `nextEvent` for minutes without an hour: `:05` at 12:30 gives the
   time to 13:05 instead of a negative number, or `-1` when the day of the
   event ends before that
+- Added `toLogLine` and `errorToLog`: a text or a thrown value with its
+  causes for a log, without line breaks, control characters and long texts
+  that come from a client
 - Added `KeyedSemaphore`: a `Semaphore` per key, created on first use and
   forgotten when the key has no holders, with default options for all keys
   and optional options per key

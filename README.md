@@ -482,6 +482,34 @@ const size = loaded.map((buffer) => buffer.length).unwrap(0);
   // 'bytes=1000-' of 1000 bytes: null
   ```
 
+## Log utilities
+
+They make text that a client can write safe for a log: it can not start a line
+of its own, hide a part of a line or fill the log.
+
+- `toLogLine(text: string, limit?: number): string` — `text` on one line.
+  Control and format characters, line and paragraph separators are written as
+  `\u{a}`. A text longer than `limit` characters, `200` by default, is cut
+  and ends with `...`. The limit counts characters before they are escaped
+- `errorToLog(value: unknown): string` — a thrown value with its causes, in
+  Node.js only. The message is on one line, followed by a line for each of the
+  first `50` frames of the stack. Up to `4` causes come next, each from a new
+  line after `Cause: `. Every line is made by `toLogLine` with the limit
+  `1000`. A value that is not an error by its type, such as data with a
+  `message` field, takes one line and shows only the message. It never throws
+
+```js
+console.log(`${ip}\t${toLogLine(req.method)}\t${toLogLine(req.url, 1000)}`);
+
+toLogLine('x\n10.0.0.1\tCALL'); // 'x\\u{a}10.0.0.1\\u{9}CALL'
+
+try {
+  await method(args);
+} catch (error) {
+  console.error(errorToLog(error));
+}
+```
+
 ## Network utilities
 
 - Deprecated in 4.x: `fetch(url: string, options?: FetchOptions): Promise<Response>`
@@ -1607,6 +1635,8 @@ never fails.
 - `isConstant(s: string): boolean`
 - `fileExt(fileName: string): string`
 - `trimLines(s: string): string`
+- `toLogLine(text: string, limit?: number): string` — see
+  [Log utilities](#log-utilities)
 
 ## Units utilities
 

@@ -92,6 +92,19 @@ const trimLines = (s) => {
   return chunks.filter((d) => d !== '').join('\n');
 };
 
+const MAX_LOG_LINE = 200;
+// Control and format characters, line and paragraph separators
+const LOG_UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+const escapeChar = (char) => `\\u{${char.codePointAt(0).toString(16)}}`;
+
+// The limit counts the characters of the text, before they are escaped
+const toLogLine = (text, limit = MAX_LOG_LINE) => {
+  const isLong = text.length > limit;
+  const shown = isLong ? `${text.slice(0, limit)}...` : text;
+  return shown.replace(LOG_UNSAFE, escapeChar);
+};
+
 // keys.js
 
 const isSpecialKey = (key) =>
@@ -4038,6 +4051,7 @@ export {
   isConstant,
   fileExt,
   trimLines,
+  toLogLine,
   bytesToHex,
   hexToBytes,
   bytesToBase64url,
