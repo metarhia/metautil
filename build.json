@@ -3,7 +3,10 @@
     "error.js",
     "strings.js",
     "keys.js",
+    "bytes.js",
     "array.js",
+    "bounded.js",
+    "numbers.js",
     "timers.js",
     "async.js",
     "datetime.js",
@@ -12,10 +15,13 @@
     "circular.js",
     "events.js",
     "http.js",
+    "ip.js",
     "wait-queue.js",
     "pool.js",
     "result.js",
     "semaphore.js",
+    "keyed-semaphore.js",
+    "token-bucket.js",
     "units.js",
     "deque.js",
     "queue.js",
@@ -25,6 +31,7 @@
     "trie.js",
     "unrolled.js",
     "struct.js",
+    "random.js",
     "browser.js"
   ]
 }

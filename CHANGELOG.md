@@ -16,11 +16,13 @@
 - `Semaphore.take(signal?)` returns `null` for immediate admission.
   `enter` keeps its promise contract. `run` starts work synchronously when
   a slot is free. Both `Semaphore` and `Pool` support `cancelPending(reason?)`.
-- `delay` and `timeout` reject with `signal.reason` on cancellation.
+- `delay` and `timeout` reject with `signal.reason` on cancellation. They
+  start no timer when the signal is not an `AbortSignal`.
   `debounce` and `throttle` preserve calls scheduled by their own callbacks.
 - `Pool.run(fn, signal?)` and `Semaphore.run(fn, signal?)` release resources
   after synchronous or asynchronous work. The signal also works with manual
   `capture` and `enter`. Both queues support constant-time cancellation.
+  A queued task does not start when its signal aborts before it is run.
 - Replace `semaphore.queue.length` with `semaphore.pending`. The queue is
   private and the semaphore's configuration and counters are read-only.
   `Pool.pending` reports the same metric for resource requests.
@@ -105,6 +107,62 @@ different reason:
 - Removed unreachable checks in `Pool` release
 - Made `httpApiCall` tests local; live API tests opt-in: `METAUTIL_LIVE_TESTS`
 - Removed tests that asserted nothing or duplicated other tests
+- Added `isEventDay`: tells the day of an event from another day, for both of
+  which `nextEvent` can return `0`
+- Fixed `nextEvent` for minutes without an hour: `:05` at 12:30 gives the
+  time to 13:05 instead of a negative number, or `-1` when the day of the
+  event ends before that
+- Added `toLogLine` and `errorToLog`: a text or a thrown value with its
+  causes for a log, without line breaks, control characters and long texts
+  that come from a client
+- Added `KeyedSemaphore`: a `Semaphore` per key, created on first use and
+  forgotten when the key has no holders, with default options for all keys
+  and optional options per key
+- Added `TokenBucket`: a rate limiter with a burst capacity, weighted
+  `take(cost, now)` and an injectable clock, without timers
+- Added `partitionPoint`: binary search for the boundary of a partitioned
+  (sorted) array-like
+- Added `chunksOf`: split an array into consecutive parts of a fixed size
+- Added `trimOldest` and `remember`: bound a `Map` or `Set` used as a FIFO
+  or LRU cache by evicting the oldest entries, with an optional callback
+  for each evicted entry
+- Added `isIntegerInRange`: check that a value is a safe integer within
+  inclusive bounds, from `0` by default
+- Added `until`: poll a sync or async probe until it is truthy or a deadline
+  passes, with a configurable interval and `AbortSignal` support
+- Added `untilAborted`: settle like a promise or reject with `signal.reason`
+  as soon as an optional `AbortSignal` aborts, without leaking the listener
+- Added `anySignal`: combine optional abort signals, returning `undefined`
+  for none and the signal itself for one; falls back to `AbortController`
+  on runtimes without `AbortSignal.any`
+- Added `bytesToHex` and `hexToBytes`: strict lowercase hex codec for
+  `Uint8Array`, the decoder returns `null` for malformed text
+- Added `bytesToBase64url` and `base64urlToBytes`: unpadded base64url codec
+  for `Uint8Array`, the decoder accepts only the canonical text, else `null`.
+  Both codecs use the methods of `Uint8Array` or `Buffer` where they exist
+- Added `concatBytes`: joins `Uint8Array` parts into a new array and throws
+  `TypeError` for any other part
+- Added `toBytes`: zero-copy `Uint8Array` over a typed array, `DataView`,
+  `ArrayBuffer` or `SharedArrayBuffer` of any realm, `null` for other values
+- Added `isPlainObject`: objects with a `null` or `Object.prototype` prototype,
+  including objects created in another realm
+- Added `hasExactKeys`: a plain object has exactly the given own enumerable
+  keys, in any order
+- Added `ipToBytes` and `bytesToIp`: strict IPv4 and IPv6 text to bytes and
+  bytes to canonical RFC 5952 text, also in the browser module
+- Added `isLoopback`: tells `localhost`, `*.localhost`, `127.0.0.0/8`, `::1`
+  and IPv4-mapped loopback by the text of a host name or an address
+- Added `ipNetwork`: the key of a client for rate and connection limits, an
+  IPv4 address or an IPv6 `/64` network, the same for a mapped IPv4 address
+- Added `deepFreeze`: freezes nested plain objects and arrays, safe for
+  cycles, shared references and deep nesting, and leaves class instances and
+  live objects such as timers and signals as they are. It is for data: objects
+  under symbol keys and in non-enumerable properties are not frozen, accessors
+  may be called
+- Added `resolveRange`: applies the result of `parseRange` to a resource
+  size and returns inclusive byte positions, or `null` when none is selected
+- `parseRange` returns `{}` for a unit other than `bytes`, for several ranges
+  and for bounds that are not decimal
 
 ## [6.0.0-alpha.0][] - 2026-08-08
 

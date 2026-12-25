@@ -92,6 +92,19 @@ const trimLines = (s) => {
   return chunks.filter((d) => d !== '').join('\n');
 };
 
+const MAX_LOG_LINE = 200;
+// Control and format characters, line and paragraph separators
+const LOG_UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+const escapeChar = (char) => `\\u{${char.codePointAt(0).toString(16)}}`;
+
+// The limit counts the characters of the text, before they are escaped
+const toLogLine = (text, limit = MAX_LOG_LINE) => {
+  const isLong = text.length > limit;
+  const shown = isLong ? `${text.slice(0, limit)}...` : text;
+  return shown.replace(LOG_UNSAFE, escapeChar);
+};
+
 // keys.js
 
 const isSpecialKey = (key) =>
@@ -115,6 +128,253 @@ const readOwn = (target, key) => {
     return Object.getOwnPropertyDescriptor(target, key)?.value;
   }
   return Object.hasOwn(target, key) ? target[key] : undefined;
+};
+
+// bytes.js
+
+// Name of a typed array from its internal slot, undefined for anything
+// else: true for a Uint8Array or Buffer of any realm, a vm context
+// included, and false for an object that only borrows the prototype
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag,
+).get;
+
+const isUint8Array = (value) => TYPED_ARRAY_TAG.call(value) === 'Uint8Array';
+
+// The decoder has a high fixed cost, and most encoded values are short
+const SHORT_TEXT = 64;
+const ASCII_DECODER = new TextDecoder();
+
+const decodeAscii = (codes) =>
+  codes.length > SHORT_TEXT
+    ? ASCII_DECODER.decode(codes)
+    : String.fromCharCode.apply(null, codes);
+
+const BASE64URL =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+const BASE64URL_TEXT = /^[A-Za-z0-9_-]*$/;
+// Character codes by digit and digits by character code
+const BASE64URL_CODES = new Uint8Array(64);
+const BASE64URL_DIGITS = new Uint8Array(128);
+for (let i = 0; i < BASE64URL.length; i++) {
+  const code = BASE64URL.charCodeAt(i);
+  BASE64URL_CODES[i] = code;
+  BASE64URL_DIGITS[code] = i;
+}
+
+// Codecs of the platform, null without one. Their decoders accept more than
+// the canonical text, so each `decode` below checks it and gives null for the
+// rest. `Buffer` is read from the global object, or a bundler would add its
+// own copy, and an old polyfill lacks base64url
+const NodeBuffer = globalThis.Buffer;
+const hasBuffer = NodeBuffer?.isEncoding?.('base64url') === true;
+const isCodec = (encode, decode) =>
+  typeof encode === 'function' && typeof decode === 'function';
+
+// Buffer skips what it does not know: only encoding again tells
+const bufferCodec = (encoding) => ({
+  encode: ({ buffer, byteOffset, length }) =>
+    NodeBuffer.from(buffer, byteOffset, length).toString(encoding),
+  decode: (text) => {
+    const bytes = NodeBuffer.from(text, encoding);
+    if (bytes.toString(encoding) !== text) return null;
+    // A small Buffer is a part of a shared pool, so it is copied
+    const isWhole = bytes.buffer.byteLength === bytes.length;
+    return new Uint8Array(isWhole ? bytes.buffer : bytes);
+  },
+});
+
+const decodeOrNull = (decode, text, options) => {
+  try {
+    return decode.call(Uint8Array, text, options);
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+};
+
+// fromHex accepts upper case too
+const hexMethods = ({ toHex }, { fromHex }) => ({
+  encode: (bytes) => toHex.call(bytes),
+  decode: (text) => {
+    const bytes = decodeOrNull(fromHex, text);
+    return bytes !== null && toHex.call(bytes) === text ? bytes : null;
+  },
+});
+
+const TEXT_OPTIONS = { alphabet: 'base64url', omitPadding: true };
+// Bits of the last digit after the last whole byte, by text length modulo 4
+const SPARE_BITS = [0, 0, 0b1111, 0b11];
+
+// fromBase64 skips whitespace and padding, which leaves fewer bytes than the
+// length of the text means, and ignores the spare bits
+const base64urlMethods = ({ toBase64 }, { fromBase64 }) => ({
+  encode: (bytes) => toBase64.call(bytes, TEXT_OPTIONS),
+  decode: (text) => {
+    const bytes = decodeOrNull(fromBase64, text, TEXT_OPTIONS);
+    const { length } = text;
+    if (bytes?.length !== Math.floor((length * 3) / 4)) return null;
+    const last = BASE64URL_DIGITS[text.charCodeAt(length - 1)];
+    return (last & SPARE_BITS[length % 4]) === 0 ? bytes : null;
+  },
+});
+
+// Buffer is faster than fromHex, and the base64 methods than Buffer
+const selectHexCodec = () => {
+  if (hasBuffer) return bufferCodec('hex');
+  const { prototype, fromHex } = Uint8Array;
+  if (!isCodec(prototype.toHex, fromHex)) return null;
+  return hexMethods(prototype, Uint8Array);
+};
+
+const selectBase64urlCodec = () => {
+  const { prototype, fromBase64 } = Uint8Array;
+  const hasMethods = isCodec(prototype.toBase64, fromBase64);
+  if (hasMethods) return base64urlMethods(prototype, Uint8Array);
+  return hasBuffer ? bufferCodec('base64url') : null;
+};
+
+const HEX_CODEC = selectHexCodec();
+const BASE64URL_CODEC = selectBase64urlCodec();
+
+// A native decoder has a high fixed cost too
+const SHORT_CODE = 256;
+
+// Character codes by digit
+const HEX_CODES = Uint8Array.from('0123456789abcdef', (digit) =>
+  digit.charCodeAt(0),
+);
+
+// Value of a lowercase hex digit by character code, -1 for anything else
+const hexDigit = (code) => {
+  if (code >= 48 && code <= 57) return code - 48;
+  if (code >= 97 && code <= 102) return code - 87;
+  return -1;
+};
+
+const bytesToHex = (bytes) => {
+  if (!isUint8Array(bytes)) {
+    throw new TypeError('bytesToHex expects a Uint8Array');
+  }
+  // A native encoder may refuse the empty array of a detached buffer
+  if (bytes.length === 0) return '';
+  if (HEX_CODEC !== null) return HEX_CODEC.encode(bytes);
+  const codes = new Uint8Array(bytes.length * 2);
+  for (let i = 0; i < bytes.length; i++) {
+    codes[i * 2] = HEX_CODES[bytes[i] >> 4];
+    codes[i * 2 + 1] = HEX_CODES[bytes[i] & 15];
+  }
+  return decodeAscii(codes);
+};
+
+// Only the canonical form is accepted, else null: lowercase, even length
+const hexToBytes = (hex) => {
+  if (typeof hex !== 'string' || hex.length % 2 !== 0) return null;
+  if (HEX_CODEC !== null && hex.length > SHORT_CODE) {
+    return HEX_CODEC.decode(hex);
+  }
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    const high = hexDigit(hex.charCodeAt(i * 2));
+    const low = hexDigit(hex.charCodeAt(i * 2 + 1));
+    if (high < 0 || low < 0) return null;
+    bytes[i] = (high << 4) | low;
+  }
+  return bytes;
+};
+
+const bytesToBase64url = (bytes) => {
+  if (!isUint8Array(bytes)) {
+    throw new TypeError('bytesToBase64url expects a Uint8Array');
+  }
+  if (bytes.length === 0) return '';
+  if (BASE64URL_CODEC !== null) return BASE64URL_CODEC.encode(bytes);
+  const codes = new Uint8Array(Math.ceil((bytes.length * 4) / 3));
+  let bits = 0;
+  let value = 0;
+  let index = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    value = (value << 8) | bytes[i];
+    bits += 8;
+    while (bits >= 6) {
+      bits -= 6;
+      codes[index++] = BASE64URL_CODES[(value >> bits) & 63];
+    }
+    value &= (1 << bits) - 1;
+  }
+  if (bits > 0) codes[index] = BASE64URL_CODES[value << (6 - bits)];
+  return decodeAscii(codes);
+};
+
+// Only the canonical unpadded form is accepted, else null: bits left over
+// after the last whole byte must be zero, so no two texts decode alike
+const base64urlToBytes = (text) => {
+  if (typeof text !== 'string' || text.length % 4 === 1) return null;
+  if (BASE64URL_CODEC !== null && text.length > SHORT_CODE) {
+    return BASE64URL_CODEC.decode(text);
+  }
+  if (!BASE64URL_TEXT.test(text)) return null;
+  const bytes = new Uint8Array(Math.floor((text.length * 3) / 4));
+  let bits = 0;
+  let value = 0;
+  let index = 0;
+  for (let i = 0; i < text.length; i++) {
+    value = (value << 6) | BASE64URL_DIGITS[text.charCodeAt(i)];
+    bits += 6;
+    if (bits < 8) continue;
+    bits -= 8;
+    bytes[index++] = (value >> bits) & 255;
+    value &= (1 << bits) - 1;
+  }
+  return value === 0 ? bytes : null;
+};
+
+// Parts are checked first: set() would truncate wider elements silently
+const concatBytes = (...parts) => {
+  let length = 0;
+  for (let i = 0; i < parts.length; i++) {
+    if (!isUint8Array(parts[i])) {
+      throw new TypeError('concatBytes expects Uint8Array parts');
+    }
+    length += parts[i].length;
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (let i = 0; i < parts.length; i++) {
+    bytes.set(parts[i], offset);
+    offset += parts[i].length;
+  }
+  return bytes;
+};
+
+const byteLengthGetter = (type) =>
+  Object.getOwnPropertyDescriptor(type.prototype, 'byteLength').get;
+
+// Getter of the internal byte length by the tag of a buffer: it throws for
+// anything but a buffer of that type, of any realm, so a tag is not trusted
+const BUFFER_LENGTH = new Map();
+BUFFER_LENGTH.set('ArrayBuffer', byteLengthGetter(ArrayBuffer));
+if (typeof SharedArrayBuffer === 'function') {
+  const getLength = byteLengthGetter(SharedArrayBuffer);
+  BUFFER_LENGTH.set('SharedArrayBuffer', getLength);
+}
+
+// Zero-copy bytes of any binary data, null for anything else
+const toBytes = (data) => {
+  if (typeof data !== 'object' || data === null) return null;
+  if (isUint8Array(data)) return data;
+  try {
+    if (ArrayBuffer.isView(data)) {
+      return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    }
+    const getLength = BUFFER_LENGTH.get(data[Symbol.toStringTag]);
+    if (getLength === undefined) return null;
+    getLength.call(data);
+    return new Uint8Array(data);
+  } catch {
+    return null;
+  }
 };
 
 // array.js
@@ -145,6 +405,87 @@ const projection = (source, fields) => {
   return result;
 };
 
+// The list must be partitioned: every item that is before comes first
+const partitionPoint = (list, isBefore) => {
+  let low = 0;
+  let high = list.length;
+  while (low < high) {
+    const middle = low + ((high - low) >>> 1);
+    if (isBefore(list[middle])) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+};
+
+const chunksOf = (list, size) => {
+  if (!Array.isArray(list)) throw new TypeError('List must be an array');
+  if (!Number.isSafeInteger(size) || size < 1) {
+    throw new TypeError('Chunk size must be a positive safe integer');
+  }
+  const chunks = [];
+  for (let i = 0; i < list.length; i += size) {
+    chunks.push(list.slice(i, i + size));
+  }
+  return chunks;
+};
+
+// bounded.js
+
+const BOUNDED_CAPACITY_ERROR =
+  'Capacity must be a non-negative safe integer or Infinity';
+
+// `size > NaN` is always false: an invalid capacity would evict nothing
+const checkBounded = (collection, capacity, onEvict) => {
+  if (typeof collection?.size !== 'number') {
+    throw new TypeError('Collection must be a Map or a Set');
+  }
+  if (onEvict !== undefined && typeof onEvict !== 'function') {
+    throw new TypeError('Eviction callback must be a function');
+  }
+  if (capacity === Infinity) return;
+  if (!Number.isSafeInteger(capacity) || capacity < 0) {
+    throw new TypeError(BOUNDED_CAPACITY_ERROR);
+  }
+};
+
+// Map and Set iterate in insertion order and their iterators stay valid
+// while entries are deleted, also by the callback. It gets an entry that
+// is already removed, so it can delete it again or release what it held.
+// One pass over the initial number of entries: a callback that puts entries
+// back leaves the collection above capacity instead of looping forever
+const evictOldest = (collection, capacity, onEvict) => {
+  if (collection.size <= capacity) return;
+  let left = collection.size;
+  for (const entry of collection.entries()) {
+    if (collection.size <= capacity || left-- === 0) return;
+    const isEvicted = collection.delete(entry[0]);
+    if (isEvicted && onEvict) onEvict(entry[0], entry[1]);
+  }
+};
+
+const trimOldest = (collection, capacity, onEvict) => {
+  checkBounded(collection, capacity, onEvict);
+  evictOldest(collection, capacity, onEvict);
+};
+
+// A value replaced under its own key is not evicted
+const remember = (map, key, value, capacity, onEvict) => {
+  checkBounded(map, capacity, onEvict);
+  map.delete(key);
+  map.set(key, value);
+  evictOldest(map, capacity, onEvict);
+  return value;
+};
+
+// numbers.js
+
+const isIntegerInRange = (value, min = 0, max = Number.MAX_SAFE_INTEGER) =>
+  Number.isSafeInteger(value) &&
+  typeof min === 'number' &&
+  typeof max === 'number' &&
+  value >= min &&
+  value <= max;
+
 // timers.js
 
 // Larger delays overflow the signed 32-bit timer range in Node and browsers.
@@ -155,6 +496,8 @@ const validateDuration = (msec, name = 'msec') => {
 };
 
 // async.js
+
+const POLL_INTERVAL = 10;
 
 const toBool = [() => true, () => false];
 
@@ -177,11 +520,12 @@ const abortable = (msec, signal, onElapsed) =>
       signal.removeEventListener('abort', onAbort);
       reject(signal.reason);
     };
+    // Goes first: an invalid signal throws here and must not leave a timer.
+    signal.addEventListener('abort', onAbort, { once: true });
     timer = setTimeout(() => {
       signal.removeEventListener('abort', onAbort);
       onElapsed(resolve, reject);
     }, msec);
-    signal.addEventListener('abort', onAbort, { once: true });
   });
 
 const timeout = (msec, signal = null) =>
@@ -211,6 +555,94 @@ const timeoutify = (promise, msec) =>
       reject(timeoutError(msec));
     }, msec);
   });
+
+// The deadline and the signal are checked between probes, never during one.
+const until = async (probe, msec, options = {}) => {
+  const { interval = POLL_INTERVAL, signal = null } = options;
+  if (signal?.aborted) throw signal.reason;
+  validateDuration(msec);
+  validateDuration(interval, 'interval');
+  const deadline = performance.now() + msec;
+  for (;;) {
+    let value;
+    try {
+      value = await probe();
+    } catch (error) {
+      if (signal?.aborted) throw signal.reason;
+      throw error;
+    }
+    if (signal?.aborted) throw signal.reason;
+    if (value) return value;
+    const left = deadline - performance.now();
+    if (left <= 0) throw timeoutError(msec);
+    await delay(Math.min(interval, Math.ceil(left)), signal);
+  }
+};
+
+const untilAborted = (task, signal = null) => {
+  if (!signal) return Promise.resolve(task);
+  return new Promise((resolve, reject) => {
+    let listening = false;
+    const onAbort = () => {
+      signal.removeEventListener('abort', onAbort);
+      reject(signal.reason);
+    };
+    const settleWith = (settle) => (value) => {
+      // An invalid signal has already rejected and may lack this method.
+      if (listening) signal.removeEventListener('abort', onAbort);
+      settle(value);
+    };
+    // Observe late rejections even when the signal wins.
+    Promise.resolve(task).then(settleWith(resolve), settleWith(reject));
+    if (signal.aborted) return void reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    listening = true;
+  });
+};
+
+// Without AbortSignal.any the listeners stay until one of the signals aborts.
+const linkSignals = (signals) => {
+  const controller = new AbortController();
+  for (let i = 0; i < signals.length; i++) {
+    const signal = signals[i];
+    if (signal.aborted) {
+      controller.abort(signal.reason);
+      return controller.signal;
+    }
+  }
+  const onAbort = (event) => {
+    for (let i = 0; i < signals.length; i++) {
+      signals[i].removeEventListener('abort', onAbort);
+    }
+    controller.abort(event.target.reason);
+  };
+  for (let i = 0; i < signals.length; i++) {
+    signals[i].addEventListener('abort', onAbort, { once: true });
+  }
+  return controller.signal;
+};
+
+// Runtimes may hold the sources of AbortSignal.any weakly, so a source nobody
+// else refers to, like an inline AbortSignal.timeout, would be collected.
+const signalSources = new WeakMap();
+
+const anySignal = (...signals) => {
+  const sources = [];
+  for (let i = 0; i < signals.length; i++) {
+    const signal = signals[i];
+    if (signal === null || signal === undefined) continue;
+    if (!(signal instanceof AbortSignal)) {
+      throw new TypeError('Signal must be an AbortSignal');
+    }
+    if (!sources.includes(signal)) sources.push(signal);
+  }
+  // A single signal is returned as is; no signal at all gives undefined.
+  if (sources.length < 2) return sources[0];
+  if (typeof AbortSignal.any !== 'function') return linkSignals(sources);
+  const combined = AbortSignal.any(sources);
+  signalSources.set(combined, sources);
+  return combined;
+};
 
 const createDeferred = (fn) => ({ fn, timer: null, args: null });
 
@@ -295,22 +727,22 @@ const duration = (s) => {
   return result * 1000;
 };
 
+const HOUR_MS = DURATION_UNITS.h * 1000;
+
 const twoDigit = (n) => n.toString().padStart(2, '0');
 
-const utcDate = (date) => {
+const nowDate = (date = new Date()) => {
   const yyyy = date.getUTCFullYear().toString();
   const mm = twoDigit(date.getUTCMonth() + 1);
   const dd = twoDigit(date.getUTCDate());
   return `${yyyy}-${mm}-${dd}`;
 };
 
-const nowDate = (date = new Date()) => utcDate(date);
-
 const nowDateTimeUTC = (date = new Date(), timeSep = ':') => {
   const hh = twoDigit(date.getUTCHours());
   const min = twoDigit(date.getUTCMinutes());
   const ss = twoDigit(date.getUTCSeconds());
-  return `${utcDate(date)}T${hh}${timeSep}${min}${timeSep}${ss}`;
+  return `${nowDate(date)}T${hh}${timeSep}${min}${timeSep}${ss}`;
 };
 
 const MONTHS = [
@@ -392,27 +824,31 @@ const parseEvery = (s = '') => {
   return { YY, MM, DD, wd, hh, mm, ms: ms > 0 ? ms * 1000 : -1 };
 };
 
-const nextEvent = (ev, d = new Date()) => {
-  let ms = 0;
+// 1 on the day of the event, -1 when that day has passed, 0 on any other
+const matchDay = (ev, d) => {
   const Y = d.getUTCFullYear();
   const M = d.getUTCMonth() + 1;
   const D = d.getUTCDate();
   const w = d.getUTCDay() + 1;
+  if (ev.YY > -1 && ev.YY !== Y) return ev.YY < Y ? -1 : 0;
+  if (ev.MM > -1 && ev.MM !== M) return ev.MM < M ? -1 : 0;
+  if (ev.DD > -1 && ev.DD !== D) return ev.DD < D ? -1 : 0;
+  return ev.wd > -1 && ev.wd !== w ? 0 : 1;
+};
+
+const isEventDay = (every, date = new Date()) => matchDay(every, date) === 1;
+
+const nextEvent = (ev, d = new Date()) => {
+  const day = matchDay(ev, d);
+  if (day !== 1) return day;
+
+  let ms = 0;
   const h = d.getUTCHours();
   const m = d.getUTCMinutes();
-
-  const iY = ev.YY > -1;
-  const iM = ev.MM > -1;
-  const iD = ev.DD > -1;
-  const iw = ev.wd > -1;
   const ih = ev.hh > -1;
   const im = ev.mm > -1;
   const ims = ev.ms > -1;
 
-  if (iY && ev.YY !== Y) return ev.YY < Y ? -1 : 0;
-  if (iM && ev.MM !== M) return ev.MM < M ? -1 : 0;
-  if (iD && ev.DD !== D) return ev.DD < D ? -1 : 0;
-  if (iw && ev.wd !== w) return 0;
   const hourPassed = ev.hh < h;
   const minutePassed = ev.hh === h && im && ev.mm < m;
   if (ih && (hourPassed || minutePassed)) return -1;
@@ -422,7 +858,11 @@ const nextEvent = (ev, d = new Date()) => {
 
   ms *= 1000;
   if (ims) ms += ev.ms;
-  return ms;
+  if (ms >= 0) return ms;
+  // Only minutes without an hour are behind here: they come again in the next
+  // hour, unless the day of the event ends before it
+  const nextHour = new Date(d.getTime() + HOUR_MS);
+  return isEventDay(ev, nextHour) ? ms + HOUR_MS : -1;
 };
 
 // objects.js
@@ -465,6 +905,91 @@ const jsonParse = (data = null) => {
 const isHashObject = (o) =>
   typeof o === 'object' && o !== null && !Array.isArray(o);
 
+const NATIVE_OBJECT_SOURCE = Function.prototype.toString.call(Object);
+
+// The `Object.prototype` of another realm: it ends the chain and its own
+// constructor is a native `Object` function whose `prototype` it is
+const isForeignObjectPrototype = (prototype) => {
+  if (Object.getPrototypeOf(prototype) !== null) return false;
+  const descriptor = Object.getOwnPropertyDescriptor(prototype, 'constructor');
+  if (descriptor === undefined) return false;
+  const constructor = descriptor.value;
+  if (typeof constructor !== 'function') return false;
+  const source = Function.prototype.toString.call(constructor);
+  return source === NATIVE_OBJECT_SOURCE && constructor.prototype === prototype;
+};
+
+const isPlainObject = (value) => {
+  if (!isHashObject(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype === null || prototype === Object.prototype) return true;
+  return isForeignObjectPrototype(prototype);
+};
+
+const isEnumerable = Object.prototype.propertyIsEnumerable;
+
+// The count check is exact only for distinct names
+const hasExactKeys = (value, names) => {
+  if (!isPlainObject(value)) return false;
+  const keys = Object.keys(value);
+  if (keys.length !== names.length) return false;
+  for (let i = 0; i < names.length; i++) {
+    // Usually the order is the same, and comparing is faster than a lookup
+    if (keys[i] === names[i]) continue;
+    if (!isEnumerable.call(value, names[i])) return false;
+  }
+  return true;
+};
+
+// `isPlainObject` accepts a module namespace: its prototype is null. Exports
+// are live bindings that cannot be frozen
+const isModuleNamespace = (value) => {
+  if (Object.getPrototypeOf(value) !== null) return false;
+  const tag = Object.getOwnPropertyDescriptor(value, Symbol.toStringTag);
+  return tag !== undefined && tag.value === 'Module' && !tag.configurable;
+};
+
+const isFreezable = (value) => {
+  if (Array.isArray(value)) return true;
+  return isPlainObject(value) && !isModuleNamespace(value);
+};
+
+// Looking at a small object again is cheaper than remembering it
+const SMALL_OBJECT = 16;
+
+// A whole call has frozen these with everything that it follows below them.
+// Frozen data can not change, so walking them again would freeze nothing more
+const deeplyFrozen = new WeakSet();
+
+// Only arrays and plain objects are frozen and walked: other objects may be
+// live, a frozen timer breaks the timers of the whole process. The value is
+// data: only enumerable properties with string keys are read and followed
+const deepFreeze = (value) => {
+  const seen = new Set();
+  const pending = [value];
+  let isComplete = true;
+  while (pending.length > 0) {
+    const target = pending.pop();
+    if (seen.has(target) || deeplyFrozen.has(target)) continue;
+    if (!isFreezable(target)) {
+      isComplete = false;
+      continue;
+    }
+    Object.freeze(target);
+    const count = pending.length;
+    const keys = Object.keys(target);
+    for (let i = 0; i < keys.length; i++) {
+      const child = target[keys[i]];
+      if (typeof child === 'object' && child !== null) pending.push(child);
+    }
+    const isParent = pending.length > count;
+    if (isParent || keys.length > SMALL_OBJECT) seen.add(target);
+  }
+  // An object left as is may become plain, so the next call looks again
+  if (isComplete) for (const target of seen) deeplyFrozen.add(target);
+  return value;
+};
+
 const flatObject = (source, fields = []) => {
   const target = {};
   const keys = Object.keys(source);
@@ -506,14 +1031,12 @@ const unflatObject = (source, fields) => {
         throw new Error(`Can not combine keys: key "${prefix}" already exists`);
       }
       const newKey = key.substring(prefix.length).toLowerCase();
-      const section = readOwn(result, prefix);
-      if (section !== undefined) {
-        writeObjectKey(section, newKey, value);
-      } else {
-        const created = {};
-        writeObjectKey(created, newKey, value);
-        writeObjectKey(result, prefix, created);
+      let section = readOwn(result, prefix);
+      if (section === undefined) {
+        section = {};
+        writeObjectKey(result, prefix, section);
       }
+      writeObjectKey(section, newKey, value);
       continue;
     }
     writeObjectKey(result, key, value);
@@ -1122,26 +1645,20 @@ class Emitter {
   }
 
   #addListener(eventName, listener, isOnce) {
-    const event = this.#events.get(eventName);
-    const count = event === undefined ? 0 : event.on.length;
-    if (event !== undefined && event.on.includes(listener)) {
+    const event = this.#events.get(eventName) ?? { on: [], once: new Set() };
+    if (event.on.includes(listener)) {
       throw new Error('Duplicate listeners detected');
     }
-    if (count >= this.#maxListeners) {
+    if (event.on.length >= this.#maxListeners) {
       const max = String(this.#maxListeners);
       throw new Error(
         `MaxListenersExceededWarning: Possible memory leak. ` +
           `Current maxListeners is ${max}.`,
       );
     }
-    if (event === undefined) {
-      const once = new Set();
-      if (isOnce) once.add(listener);
-      this.#events.set(eventName, { on: [listener], once });
-    } else {
-      event.on = [...event.on, listener];
-      if (isOnce) event.once.add(listener);
-    }
+    event.on = [...event.on, listener];
+    if (isOnce) event.once.add(listener);
+    this.#events.set(eventName, event);
   }
 
   on(eventName, listener) {
@@ -1243,15 +1760,229 @@ const parseCookies = (cookie) => {
   return Object.fromEntries(values);
 };
 
+// A single range of the only unit that RFC 9110 defines for bytes
+const BYTE_RANGE = /^bytes=(\d*)-(\d*)$/i;
+
 const parseRange = (range) => {
-  if (range?.includes('=') !== true) return {};
-  const bytes = range.split('=').pop();
-  if (bytes === '' || !range.includes('-')) return {};
-  const bounds = bytes.split('-');
-  const start = parseInt(bounds[0], 10);
-  const end = parseInt(bounds[1], 10);
-  if (Number.isNaN(start)) return Number.isNaN(end) ? {} : { tail: end };
-  return Number.isNaN(end) ? { start } : { start, end };
+  if (typeof range !== 'string') return {};
+  const match = BYTE_RANGE.exec(range);
+  if (match === null) return {};
+  const [, first, last] = match;
+  if (first === '') return last === '' ? {} : { tail: Number(last) };
+  const start = Number(first);
+  return last === '' ? { start } : { start, end: Number(last) };
+};
+
+// Clients send huge bounds for "up to the end", and they are clamped, so
+// neither the lost precision nor Infinity matters
+const isBound = (value) =>
+  value === Infinity || (Number.isInteger(value) && value >= 0);
+
+// Inclusive positions of the bytes that a parsed range selects, null when
+// the resource has no such bytes or the range has no bounds
+const resolveRange = (range, size) => {
+  if (typeof range !== 'object' || range === null) return null;
+  if (!isIntegerInRange(size, 1)) return null;
+  const { start, end, tail } = range;
+  const last = size - 1;
+  if (tail !== undefined) {
+    if (start !== undefined || end !== undefined) return null;
+    if (!isBound(tail) || tail === 0) return null;
+    return { start: Math.max(0, size - tail), end: last };
+  }
+  if (!isIntegerInRange(start, 0, last)) return null;
+  if (end === undefined) return { start, end: last };
+  if (!isBound(end) || end < start) return null;
+  return { start, end: Math.min(end, last) };
+};
+
+// ip.js
+
+const IPV4_BYTES = 4;
+const IPV6_BYTES = 16;
+const IPV6_GROUPS = 8;
+const IPV4_TAIL = IPV6_BYTES - IPV4_BYTES;
+const MAPPED_ZEROS = 10;
+const LOOPBACK_NET = 127;
+const NETWORK_BITS = 64;
+const NETWORK_BYTES = NETWORK_BITS / 8;
+const GROUP_DIGITS = 4;
+const CHAR_DOT = 46;
+const CHAR_ZERO = 48;
+const CHAR_NINE = 57;
+const CHAR_COLON = 58;
+const CHAR_LOWER_A = 97;
+const CHAR_LOWER_F = 102;
+const LOWER_CASE_BIT = 0x20;
+const ZONE_ID = /^[^\s%/[\]]+$/;
+const LOCAL_NAME = /^(?:[0-9a-z_-]+\.)*localhost$/i;
+
+// Four decimal octets from `start` to the end of the text, no leading zeros
+const readIpv4 = (text, start, bytes, offset) => {
+  const end = offset + IPV4_BYTES;
+  let index = offset;
+  let value = 0;
+  let digits = 0;
+  for (let i = start; i <= text.length; i++) {
+    const code = i < text.length ? text.charCodeAt(i) : CHAR_DOT;
+    if (code === CHAR_DOT) {
+      if (digits === 0 || index === end) return false;
+      bytes[index++] = value;
+      value = 0;
+      digits = 0;
+      continue;
+    }
+    if (code < CHAR_ZERO || code > CHAR_NINE) return false;
+    if (digits > 0 && value === 0) return false;
+    value = value * 10 + code - CHAR_ZERO;
+    if (value > 255) return false;
+    digits++;
+  }
+  return index === end;
+};
+
+const hexValue = (code) => {
+  if (code >= CHAR_ZERO && code <= CHAR_NINE) return code - CHAR_ZERO;
+  const lower = code | LOWER_CASE_BIT;
+  if (lower < CHAR_LOWER_A || lower > CHAR_LOWER_F) return -1;
+  return lower - CHAR_LOWER_A + 10;
+};
+
+const readIpv6 = (text) => {
+  const bytes = new Uint8Array(IPV6_BYTES);
+  const { length } = text;
+  let size = 0;
+  let gap = -1;
+  let i = 0;
+  if (text.charCodeAt(0) === CHAR_COLON) {
+    if (text.charCodeAt(1) !== CHAR_COLON) return null;
+    gap = 0;
+    i = 2;
+  }
+  while (i < length) {
+    if (size === IPV6_BYTES) return null;
+    const start = i;
+    let value = 0;
+    let digit = hexValue(text.charCodeAt(i));
+    while (digit !== -1) {
+      if (i - start === GROUP_DIGITS) return null;
+      value = value * 16 + digit;
+      digit = hexValue(text.charCodeAt(++i));
+    }
+    const code = text.charCodeAt(i);
+    if (code === CHAR_DOT) {
+      if (size > IPV4_TAIL) return null;
+      if (!readIpv4(text, start, bytes, size)) return null;
+      size += IPV4_BYTES;
+      break;
+    }
+    if (i === start) return null;
+    bytes[size++] = value >> 8;
+    bytes[size++] = value & 0xff;
+    if (i === length) break;
+    if (code !== CHAR_COLON || ++i === length) return null;
+    if (text.charCodeAt(i) !== CHAR_COLON) continue;
+    if (gap !== -1) return null;
+    gap = size;
+    i++;
+  }
+  if (gap === -1) return size === IPV6_BYTES ? bytes : null;
+  // A double colon stands for at least one group
+  if (size > IPV6_BYTES - 2) return null;
+  const tail = IPV6_BYTES - (size - gap);
+  bytes.copyWithin(tail, gap, size);
+  bytes.fill(0, gap, tail);
+  return bytes;
+};
+
+const ipToBytes = (ip) => {
+  if (typeof ip !== 'string') return null;
+  if (ip.includes(':')) return readIpv6(ip);
+  const bytes = new Uint8Array(IPV4_BYTES);
+  return readIpv4(ip, 0, bytes, 0) ? bytes : null;
+};
+
+const isMapped = (bytes) => {
+  for (let i = 0; i < MAPPED_ZEROS; i++) {
+    if (bytes[i] !== 0) return false;
+  }
+  return bytes[MAPPED_ZEROS] === 0xff && bytes[MAPPED_ZEROS + 1] === 0xff;
+};
+
+const writeIpv4 = (bytes, offset) => {
+  const high = `${bytes[offset]}.${bytes[offset + 1]}`;
+  return `${high}.${bytes[offset + 2]}.${bytes[offset + 3]}`;
+};
+
+// RFC 5952: the leftmost longest run of two or more zero groups becomes `::`
+const writeIpv6 = (bytes) => {
+  const count = isMapped(bytes) ? IPV6_GROUPS - 2 : IPV6_GROUPS;
+  const groups = new Array(count);
+  let gap = -1;
+  let gapSize = 1;
+  let run = 0;
+  for (let i = 0; i < count; i++) {
+    const group = (bytes[i * 2] << 8) | bytes[i * 2 + 1];
+    groups[i] = group.toString(16);
+    run = group === 0 ? run + 1 : 0;
+    if (run > gapSize) {
+      gap = i - run + 1;
+      gapSize = run;
+    }
+  }
+  if (count < IPV6_GROUPS) groups.push(writeIpv4(bytes, IPV4_TAIL));
+  if (gap === -1) return groups.join(':');
+  const head = groups.slice(0, gap).join(':');
+  const tail = groups.slice(gap + gapSize).join(':');
+  return `${head}::${tail}`;
+};
+
+const bytesToIp = (bytes) => {
+  const isBytes = bytes !== null && toBytes(bytes) === bytes;
+  const size = isBytes ? bytes.length : -1;
+  if (size === IPV4_BYTES) return writeIpv4(bytes, 0);
+  if (size === IPV6_BYTES) return writeIpv6(bytes);
+  throw new TypeError('IP address must be a Uint8Array of 4 or 16 bytes');
+};
+
+// An IPv6 address can have a zone id. Node.js reports interface names that
+// net.isIPv6 refuses, such as docker_gwbridge, so more than it accepts is read
+const readScoped = (text) => {
+  const at = text.indexOf('%');
+  if (at === -1) return ipToBytes(text);
+  if (!ZONE_ID.test(text.slice(at + 1))) return null;
+  const address = text.slice(0, at);
+  return address.includes(':') ? readIpv6(address) : null;
+};
+
+const isLoopbackIpv6 = (bytes) => {
+  if (isMapped(bytes)) return bytes[IPV4_TAIL] === LOOPBACK_NET;
+  const last = IPV6_BYTES - 1;
+  for (let i = 0; i < last; i++) {
+    if (bytes[i] !== 0) return false;
+  }
+  return bytes[last] === 1;
+};
+
+// Only the given text is looked at, a name is not resolved
+const isLoopback = (host) => {
+  if (typeof host !== 'string') return false;
+  const isBracketed = host.startsWith('[') && host.endsWith(']');
+  const bytes = readScoped(isBracketed ? host.slice(1, -1) : host);
+  // Brackets are for IPv6 only: no name with them matches the pattern
+  if (bytes === null) return LOCAL_NAME.test(host);
+  if (bytes.length === IPV6_BYTES) return isLoopbackIpv6(bytes);
+  return !isBracketed && bytes[0] === LOOPBACK_NET;
+};
+
+// One IPv6 host usually owns a whole /64, so it counts as one client
+const ipNetwork = (ip) => {
+  if (typeof ip !== 'string' || !ip.includes(':')) return ip;
+  const bytes = readScoped(ip);
+  if (bytes === null) return ip;
+  if (isMapped(bytes)) return writeIpv4(bytes, IPV4_TAIL);
+  bytes.fill(0, NETWORK_BYTES);
+  return `${writeIpv6(bytes)}/${NETWORK_BITS}`;
 };
 
 // wait-queue.js
@@ -1424,9 +2155,12 @@ class Pool {
   }
 
   async run(fn, signal) {
-    const lease = await this.capture(signal);
+    const captured = this.capture(signal);
+    const lease = await captured;
     if (lease === null) throw new Error('Pool is empty');
     try {
+      // The signal may abort after a waiting capture got its lease.
+      if (lease !== captured && signal?.aborted) throw signal.reason;
       return await fn(lease.resource);
     } finally {
       lease.release();
@@ -1661,10 +2395,164 @@ class Semaphore {
     const wait = this.take(signal);
     if (wait) await wait;
     try {
+      // The signal may abort after the slot was handed over.
+      if (signal?.aborted) throw signal.reason;
       return await fn();
     } finally {
       this.leave();
     }
+  }
+}
+
+// keyed-semaphore.js
+
+// A key is tracked only while one of its permits is held, so idle keys
+// leave nothing behind.
+class KeyedSemaphore {
+  #semaphores = new Map();
+  #options = null;
+
+  constructor(options) {
+    if (options === undefined) return;
+    const { concurrency, size = 0, timeout = 0 } = options;
+    this.#options = { concurrency, size, timeout };
+    // Invalid defaults fail here, not at the first take
+    this.#create();
+  }
+
+  // The options of a key replace the defaults as a whole
+  #create(options) {
+    const selected = options ?? this.#options;
+    if (selected === null) {
+      throw new TypeError('Semaphore options are required');
+    }
+    return new Semaphore(selected);
+  }
+
+  get count() {
+    return this.#semaphores.size;
+  }
+
+  get(key) {
+    return this.#semaphores.get(key);
+  }
+
+  // Options apply when the key starts being tracked, a tracked key keeps
+  // the options it started with
+  take(key, signal, options) {
+    const semaphores = this.#semaphores;
+    let semaphore = semaphores.get(key);
+    if (semaphore) return semaphore.take(signal);
+    if (signal?.aborted) throw signal.reason;
+    semaphore = this.#create(options);
+    semaphores.set(key, semaphore);
+    return semaphore.take(signal);
+  }
+
+  enter(key, signal, options) {
+    try {
+      return this.take(key, signal, options) ?? Promise.resolve();
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+
+  cancelPending(reason) {
+    for (const semaphore of this.#semaphores.values()) {
+      semaphore.cancelPending(reason);
+    }
+  }
+
+  leave(key) {
+    const semaphores = this.#semaphores;
+    const semaphore = semaphores.get(key);
+    if (!semaphore) throw new Error('Semaphore over-release');
+    semaphore.leave();
+    if (semaphore.empty) semaphores.delete(key);
+  }
+
+  async run(key, fn, signal, options) {
+    const wait = this.take(key, signal, options);
+    if (wait) await wait;
+    try {
+      // The signal may abort after the slot was handed over.
+      if (signal?.aborted) throw signal.reason;
+      return await fn();
+    } finally {
+      this.leave(key);
+    }
+  }
+}
+
+// token-bucket.js
+
+// The level is kept in thousandths of a token: with integer rates, costs
+// and millisecond timestamps every step is exact, so nothing drifts.
+const TOKEN_SCALE = 1000;
+
+// A time further behind the latest one means that the clock was set back
+const CLOCK_RESET_MS = 60000;
+
+class TokenBucket {
+  // Any fraction: V8 then keeps the fields that `take` reads as doubles. A
+  // field that starts as undefined is slower to read and to write
+  #rate = 0.5;
+  #limit = 0.5;
+  #level = 0.5;
+  #time = 0;
+  #capacity = 0;
+
+  constructor({ rate, capacity, now = Date.now() }) {
+    if (!Number.isFinite(rate) || rate <= 0) {
+      throw new TypeError('TokenBucket rate must be a positive finite number');
+    }
+    // At least one token, or the default cost could never be taken
+    const byRate = rate > 1 ? rate : 1;
+    const size = capacity === undefined ? byRate : capacity;
+    const limit = Number.isFinite(size) ? size * TOKEN_SCALE : 0;
+    if (limit <= 0 || limit === Infinity) {
+      throw new TypeError(
+        'TokenBucket capacity must be a positive finite number',
+      );
+    }
+    if (!Number.isFinite(now)) {
+      throw new TypeError('TokenBucket now must be a finite number');
+    }
+    this.#rate = rate;
+    this.#capacity = size;
+    this.#limit = limit;
+    this.#level = limit;
+    this.#time = now;
+  }
+
+  get tokens() {
+    return Math.min(this.#capacity, this.#level / TOKEN_SCALE);
+  }
+
+  take(cost = 1, now = Date.now()) {
+    if (!Number.isFinite(cost) || cost < 0) {
+      throw new TypeError(
+        'TokenBucket cost must be a nonnegative finite number',
+      );
+    }
+    if (!Number.isFinite(now)) {
+      throw new TypeError('TokenBucket now must be a finite number');
+    }
+    // An earlier time adds nothing. It becomes the new reference only after
+    // a clock reset, or the same interval would be refilled again
+    const elapsed = now - this.#time;
+    let level = this.#level;
+    if (elapsed > 0) {
+      this.#time = now;
+      level += elapsed * this.#rate;
+      if (level > this.#limit) level = this.#limit;
+    } else if (elapsed < -CLOCK_RESET_MS) {
+      this.#time = now;
+    }
+    const left = level - cost * TOKEN_SCALE;
+    const isTaken = left >= 0;
+    this.#level = isTaken ? left : level;
+    return isTaken;
   }
 }
 
@@ -1911,10 +2799,8 @@ class ListNode {
 
   static create(value, prev = null, next = null) {
     const node = new ListNode(value);
-    node.prev = prev;
-    node.next = next;
-    if (prev !== null) prev.next = node;
-    if (next !== null) next.prev = node;
+    ListNode.link(prev, node);
+    ListNode.link(node, next);
     return node;
   }
 
@@ -1935,8 +2821,7 @@ class ListNode {
   unlink() {
     const prev = this.prev;
     const next = this.next;
-    if (prev !== null) prev.next = next;
-    if (next !== null) next.prev = prev;
+    ListNode.link(prev, next);
     this.prev = null;
     this.next = null;
     return { prev, next };
@@ -2096,32 +2981,21 @@ class List {
   }
 
   drop(n) {
-    if (!Number.isInteger(n) || n === 0) return;
+    if (!Number.isInteger(n)) return;
     const size = this.#size;
-    if (size === 0) return;
-    if (n > 0) {
-      if (n >= size) return void this.clear();
-      const lastDropped = this.#nodeAt(n - 1);
-      this.#detachRange(this.#head, lastDropped, n);
-      return;
-    }
-    const count = -n;
-    if (count >= size) return void this.clear();
-    const firstDropped = this.#nodeAt(size - count);
-    this.#detachRange(firstDropped, this.#tail, count);
+    const count = Math.min(Math.abs(n), size);
+    if (count === 0) return;
+    if (n > 0) this.#detachRange(this.#head, this.#nodeAt(count - 1), count);
+    else this.#detachRange(this.#nodeAt(size - count), this.#tail, count);
   }
 
   take(n) {
-    if (!Number.isInteger(n) || n === 0) return null;
+    if (!Number.isInteger(n)) return null;
     const size = this.#size;
-    if (size === 0) return null;
-    if (n > 0) {
-      const count = Math.min(n, size);
-      return List.#copyFrom(this.#head, count);
-    }
-    const count = Math.min(-n, size);
-    const firstTaken = this.#nodeAt(size - count);
-    return List.#copyFrom(firstTaken, count);
+    const count = Math.min(Math.abs(n), size);
+    if (count === 0) return null;
+    const first = n > 0 ? this.#head : this.#nodeAt(size - count);
+    return List.#copyFrom(first, count);
   }
 
   slice(start = 0, end) {
@@ -2140,16 +3014,10 @@ class List {
     if (size <= 1 || !Number.isInteger(n)) return;
     const steps = ((n % size) + size) % size;
     if (steps === 0) return;
-    const node = this.#nodeAt(steps);
-    const head = this.#head;
-    const tail = this.#tail;
-    const prev = node.prev;
-    tail.next = head;
-    head.prev = tail;
-    node.prev = null;
-    prev.next = null;
-    this.#head = node;
-    this.#tail = prev;
+    const first = this.#head;
+    const last = this.#nodeAt(steps - 1);
+    this.#detachRange(first, last, steps);
+    this.#attach(first, last, steps, null);
   }
 
   swap(i, j) {
@@ -2231,21 +3099,8 @@ class List {
 
   remove(...values) {
     const { length } = values;
-    if (length === 0) return 0;
     let removed = 0;
     let node = this.#head;
-    if (length === 1) {
-      const target = values[0];
-      while (node !== null) {
-        const next = node.next;
-        if (node.value === target) {
-          this.#detachRange(node, node, 1);
-          removed++;
-        }
-        node = next;
-      }
-      return removed;
-    }
     while (node !== null) {
       const next = node.next;
       for (let i = 0; i < length; i++) {
@@ -2283,19 +3138,13 @@ class List {
   }
 
   toReversed() {
+    const result = new List();
     let node = this.#tail;
-    if (node === null) return new List();
-    const head = new ListNode(node.value);
-    let tail = head;
-    node = node.prev;
     while (node !== null) {
-      const copied = new ListNode(node.value);
-      copied.prev = tail;
-      tail.next = copied;
-      tail = copied;
+      result.#push(node.value);
       node = node.prev;
     }
-    return List.#create(head, tail, this.#size);
+    return result;
   }
 
   sort(compare) {
@@ -2406,18 +3255,11 @@ class List {
     return -1;
   }
 
-  sum(fn) {
+  sum(fn = (value) => value) {
     let total = 0;
     let node = this.#head;
-    if (fn !== undefined) {
-      while (node !== null) {
-        total += fn(node.value);
-        node = node.next;
-      }
-      return total;
-    }
     while (node !== null) {
-      total += node.value;
+      total += fn(node.value);
       node = node.next;
     }
     return total;
@@ -2429,29 +3271,13 @@ class List {
   }
 
   min(compare = compareAsc) {
-    let result = undefined;
-    let node = this.#head;
-    if (node === null) return result;
-    result = node.value;
-    node = node.next;
-    while (node !== null) {
-      if (compare(node.value, result) < 0) result = node.value;
-      node = node.next;
-    }
-    return result;
+    const pick = (best, value) => (compare(value, best) < 0 ? value : best);
+    return this.#size === 0 ? undefined : this.reduce(pick);
   }
 
   max(compare = compareAsc) {
-    let result = undefined;
-    let node = this.#head;
-    if (node === null) return result;
-    result = node.value;
-    node = node.next;
-    while (node !== null) {
-      if (compare(node.value, result) > 0) result = node.value;
-      node = node.next;
-    }
-    return result;
+    const pick = (best, value) => (compare(value, best) > 0 ? value : best);
+    return this.#size === 0 ? undefined : this.reduce(pick);
   }
 
   isEmpty() {
@@ -3157,33 +3983,25 @@ class Struct {
   }
 }
 
-// browser.js
+// random.js
 
-const UINT32_MAX = 0xffffffff;
-const BUF_LEN = 1024;
-const BUF_SIZE = BUF_LEN * Uint32Array.BYTES_PER_ELEMENT;
+const UINT32_RANGE = 0x100000000;
+const RANDOM_BYTES = 1024 * Uint32Array.BYTES_PER_ELEMENT;
 
-const randomBuffer = crypto.getRandomValues(new Uint8Array(BUF_SIZE));
-
-const randomPrefetcher = {
-  buf: randomBuffer,
-  view: new DataView(
-    randomBuffer.buffer,
-    randomBuffer.byteOffset,
-    randomBuffer.byteLength,
-  ),
-  pos: 0,
-  next() {
-    const { buf, view, pos } = this;
-    let start = pos;
-    if (start === buf.length) {
-      start = 0;
-      crypto.getRandomValues(buf);
+// Fractions from a block of random bytes. Platforms differ only in `fill`
+const createRandomSource = (fill) => {
+  const bytes = new Uint8Array(RANDOM_BYTES);
+  const view = new DataView(bytes.buffer);
+  let pos = RANDOM_BYTES;
+  return () => {
+    if (pos === RANDOM_BYTES) {
+      fill(bytes);
+      pos = 0;
     }
-    const rnd = view.getUint32(start, true) / (UINT32_MAX + 1);
-    this.pos = start + Uint32Array.BYTES_PER_ELEMENT;
-    return rnd;
-  },
+    const fraction = view.getUint32(pos, true) / UINT32_RANGE;
+    pos += Uint32Array.BYTES_PER_ELEMENT;
+    return fraction;
+  };
 };
 
 const toRange = (rnd, min, max) => {
@@ -3194,15 +4012,13 @@ const toRange = (rnd, min, max) => {
   return a + Math.floor(rnd * (b - a + 1));
 };
 
-const cryptoRandom = (min, max) => {
-  const rnd = randomPrefetcher.next();
-  return toRange(rnd, min, max);
-};
+// browser.js
 
-const random = (min, max) => {
-  const rnd = Math.random();
-  return toRange(rnd, min, max);
-};
+const nextRandom = createRandomSource((bytes) => crypto.getRandomValues(bytes));
+
+const cryptoRandom = (min, max) => toRange(nextRandom(), min, max);
+
+const random = (min, max) => toRange(Math.random(), min, max);
 
 const generateUUID = () => crypto.randomUUID();
 
@@ -3239,13 +4055,28 @@ export {
   isConstant,
   fileExt,
   trimLines,
+  toLogLine,
+  bytesToHex,
+  hexToBytes,
+  bytesToBase64url,
+  base64urlToBytes,
+  concatBytes,
+  toBytes,
   sample,
   shuffle,
   projection,
+  partitionPoint,
+  chunksOf,
+  trimOldest,
+  remember,
+  isIntegerInRange,
   toBool,
   timeout,
   delay,
   timeoutify,
+  until,
+  untilAborted,
+  anySignal,
   throttle,
   debounce,
   duration,
@@ -3254,11 +4085,15 @@ export {
   parseMonth,
   parseDay,
   parseEvery,
+  isEventDay,
   nextEvent,
   makePrivate,
   protect,
   jsonParse,
   isHashObject,
+  isPlainObject,
+  hasExactKeys,
+  deepFreeze,
   flatObject,
   unflatObject,
   getSignature,
@@ -3274,10 +4109,17 @@ export {
   parseParams,
   parseCookies,
   parseRange,
+  resolveRange,
+  ipToBytes,
+  bytesToIp,
+  isLoopback,
+  ipNetwork,
   Pool,
   Lease,
   Result,
   Semaphore,
+  KeyedSemaphore,
+  TokenBucket,
   bytesToSize,
   sizeToBytes,
   Deque,

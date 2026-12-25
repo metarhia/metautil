@@ -322,3 +322,17 @@ test('Semaphore: handoff removes abort listeners and timers', async (t) => {
   semaphore.leave();
   assert.strictEqual(semaphore.empty, true);
 });
+
+test('Semaphore: run skips the task aborted at the hand-off', async () => {
+  const semaphore = new Semaphore({ concurrency: 1, size: 1 });
+  const controller = new AbortController();
+  const reason = new Error('stop');
+  let calls = 0;
+  await semaphore.enter();
+  const running = semaphore.run(() => void calls++, controller.signal);
+  semaphore.leave();
+  controller.abort(reason);
+  await assert.rejects(running, (error) => error === reason);
+  assert.strictEqual(calls, 0);
+  assert.strictEqual(semaphore.empty, true);
+});

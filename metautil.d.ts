@@ -16,6 +16,28 @@ export function timeoutify<T>(
   msec: number,
 ): Promise<T>;
 
+export type Truthy<T> = Exclude<T, false | 0 | 0n | '' | null | undefined>;
+
+export interface UntilOptions {
+  interval?: number;
+  signal?: AbortSignal;
+}
+
+export function until<T>(
+  probe: () => T | PromiseLike<T>,
+  msec: number,
+  options?: UntilOptions,
+): Promise<Truthy<Awaited<T>>>;
+
+export function untilAborted<T>(
+  task: T | PromiseLike<T>,
+  signal?: AbortSignal | null,
+): Promise<Awaited<T>>;
+
+export function anySignal(
+  ...signals: Array<AbortSignal | null | undefined>
+): AbortSignal | undefined;
+
 export interface LimitControl<Args extends unknown[] = unknown[]> {
   fn: (...args: Args) => void;
   cancel: () => void;
@@ -31,6 +53,15 @@ export function debounce<Args extends unknown[]>(
   fn: (...args: Args) => unknown,
   msec: number,
 ): LimitControl<Args>;
+
+// Submodule: bytes
+
+export function bytesToHex(bytes: Uint8Array): string;
+export function hexToBytes(hex: string): Uint8Array<ArrayBuffer> | null;
+export function bytesToBase64url(bytes: Uint8Array): string;
+export function base64urlToBytes(text: string): Uint8Array<ArrayBuffer> | null;
+export function concatBytes(...parts: Uint8Array[]): Uint8Array<ArrayBuffer>;
+export function toBytes(data: unknown): Uint8Array | null;
 
 // Submodule: crypto
 
@@ -85,6 +116,7 @@ type Every = {
 
 export type { Every };
 
+export function isEventDay(every: Every, date?: Date): boolean;
 export function nextEvent(every: Every, date?: Date): number;
 
 // Submodule: error
@@ -117,6 +149,10 @@ export class DomainError extends Error {
 
 export function isError(instance: object): boolean;
 
+// Submodule: log
+
+export function errorToLog(value: unknown): string;
+
 // Submodule: file system
 
 export function exists(path: string): Promise<boolean>;
@@ -138,6 +174,16 @@ export function parseParams(params: string): Cookies;
 export function parseCookies(cookie: string): Headers;
 export function parseRange(range: string): StreamRange;
 
+export interface ResolvedRange {
+  start: number;
+  end: number;
+}
+
+export function resolveRange(
+  range: StreamRange,
+  size: number,
+): ResolvedRange | null;
+
 // Submodule: network
 
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
@@ -155,6 +201,11 @@ export function receiveBody(
 ): Promise<Buffer>;
 export function ipToInt(ip?: string): number;
 export function intToIp(int: number): string;
+export function ipToBytes(ip: unknown): Uint8Array | null;
+export function bytesToIp(bytes: Uint8Array): string;
+export function isLoopback(host: unknown): boolean;
+export function ipNetwork(ip: string): string;
+export function ipNetwork(ip: string | undefined): string | undefined;
 export function httpApiCall(url: string, options: ApiOptions): Promise<object>;
 
 // Submodule: objects
@@ -165,6 +216,27 @@ export function makePrivate(instance: object): object;
 export function protect(allowMixins: Strings, ...namespaces: Namespaces): void;
 export function jsonParse(data?: Buffer | string | null): unknown;
 export function isHashObject(o: string | number | boolean | object): boolean;
+export function isPlainObject(value: unknown): value is Record<string, unknown>;
+export function hasExactKeys(
+  value: unknown,
+  names: ReadonlyArray<string>,
+): boolean;
+type Primitive = string | number | bigint | boolean | symbol | null | undefined;
+type NotFrozen =
+  | Function
+  | ArrayBufferView
+  | Date
+  | ReadonlyMap<unknown, unknown>
+  | ReadonlySet<unknown>;
+// Primitives go first: a branded string also extends object
+export type DeepReadonly<T> = T extends Primitive | NotFrozen
+  ? T
+  : T extends object
+    ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+    : T;
+// For data: follows enumerable properties with string keys and calls accessors.
+// What is under symbol keys and non-enumerable properties is not frozen
+export function deepFreeze<T>(value: T): DeepReadonly<T>;
 export function flatObject(source: Dictionary, fields?: Strings): Dictionary;
 export function unflatObject(source: Dictionary, fields: Strings): Dictionary;
 export function getSignature(method: Function): Strings;
@@ -230,6 +302,46 @@ export function projection<T extends object, K extends string>(
   source: T,
   fields: readonly K[],
 ): Pick<T, K & keyof T>;
+export function partitionPoint<T>(
+  list: ArrayLike<T>,
+  isBefore: (item: T) => unknown,
+): number;
+export function chunksOf<T>(list: readonly T[], size: number): T[][];
+
+// Submodule: bounded
+
+export function trimOldest<K, V>(
+  collection: Map<K, V>,
+  capacity: number,
+  onEvict?: (key: K, value: V) => void,
+): void;
+export function trimOldest<T>(
+  collection: Set<T>,
+  capacity: number,
+  onEvict?: (value: T, same: T) => void,
+): void;
+export function trimOldest<K, V>(
+  collection: Map<K, V> | Set<K>,
+  capacity: number,
+  onEvict?: (key: K, value: K | V) => void,
+): void;
+export function remember<K, V>(
+  map: Map<K, V>,
+  key: K,
+  value: V,
+  capacity: number,
+  onEvict?: (key: K, value: V) => void,
+): V;
+
+// Submodule: numbers
+
+// The optional tag keeps `number` in the false branch: a number can be out
+// of range
+export function isIntegerInRange(
+  value: unknown,
+  min?: number,
+  max?: number,
+): value is number & { readonly __integer?: never };
 
 // Submodule: semaphore
 
@@ -254,6 +366,49 @@ export class Semaphore {
   run<R>(fn: () => R, signal?: AbortSignal): Promise<Awaited<R>>;
 }
 
+export type KeyedSemaphoreEntry = Pick<
+  Semaphore,
+  'concurrency' | 'size' | 'timeout' | 'counter' | 'pending' | 'empty'
+>;
+
+export class KeyedSemaphore<K = unknown> {
+  constructor(options?: SemaphoreOptions);
+  readonly count: number;
+  get(key: K): KeyedSemaphoreEntry | undefined;
+  take(
+    key: K,
+    signal?: AbortSignal,
+    options?: SemaphoreOptions,
+  ): Promise<void> | null;
+  enter(
+    key: K,
+    signal?: AbortSignal,
+    options?: SemaphoreOptions,
+  ): Promise<void>;
+  cancelPending(reason?: unknown): void;
+  leave(key: K): void;
+  run<R>(
+    key: K,
+    fn: () => R,
+    signal?: AbortSignal,
+    options?: SemaphoreOptions,
+  ): Promise<Awaited<R>>;
+}
+
+// Submodule: token bucket
+
+export interface TokenBucketOptions {
+  rate: number;
+  capacity?: number;
+  now?: number;
+}
+
+export class TokenBucket {
+  constructor(options: TokenBucketOptions);
+  readonly tokens: number;
+  take(cost?: number, now?: number): boolean;
+}
+
 // Submodule: strings
 
 export function replace(str: string, substr: string, newstr: string): string;
@@ -271,6 +426,7 @@ export function snakeToCamel(s: string): string;
 export function isConstant(s: string): boolean;
 export function fileExt(fileName: string): string;
 export function trimLines(s: string): string;
+export function toLogLine(text: string, limit?: number): string;
 
 // Submodule: units
 

@@ -18,6 +18,17 @@
 
 - `timeoutify` races the input against a timer. Settling the wrapper does not
   cancel or stop the original promise.
+- `untilAborted` races the input against the signal. An abort does not cancel
+  or stop the original promise, so pass the signal to the operation as well
+  when it accepts one. A rejection that arrives after the abort is ignored.
+- `anySignal` uses `AbortSignal.any` when the runtime has it. Without it (for
+  example Node.js 18.0–18.16) the combined signal listens to every source
+  until one of them aborts, so a long-lived source keeps each combined signal
+  made from it alive until then.
+- `until` checks the deadline and the signal between probes and never runs
+  two probes at once. A pending async probe is not interrupted: the wrapper
+  settles when that probe does, and an abort then wins over its value.
+  The deadline uses the monotonic `performance.now()`.
 - `Emitter.toAsyncIterable` keeps an unbounded FIFO of events until the
   iterator is closed. Break out of `for await` or call `return()` so the
   event and `error` listeners are removed. A slow consumer retains every
@@ -30,18 +41,39 @@
   message authentication code. Tokens shorter than that checksum are `false`.
 - `Semaphore.leave()` throws `Semaphore over-release` when no permit is held
   and nobody is waiting. `timeout: 0` waits indefinitely.
+- `trimOldest` and `remember` make one pass over the entries. When `onEvict`
+  puts entries back, the collection can stay above its capacity.
 - `collect` with duplicate key names throws `TypeError`. An own `undefined`
   value counts as present.
 - `ipToInt` returns `NaN` unless the string is exactly four decimal octets in
   `0..255` with no leading zeros.
+- `bytesToIp` writes an IPv6 address as Node.js reports it for a socket,
+  except the deprecated IPv4-compatible range `::/96` from `::1:0` up: it is
+  `::1:2` here and `::0.1.0.2` in Node.js. `ipToBytes` reads both.
+- `isLoopback` is for a parsed host name (`url.hostname`) or a socket
+  address. A value with a port, a path, a trailing dot or spaces is `false`.
 - `Result.fail(null)` and `Result.fail(undefined)` are failures.
+- `hexToBytes` and `base64urlToBytes` return `null` for anything but the
+  canonical text of a byte sequence. They never throw and never guess.
+- `toBytes` returns a view, not a copy: writes through the result change the
+  source data. `concatBytes` always copies.
+- `resolveRange` returns `null` both for a range that selects no bytes and
+  for `{}`, which `parseRange` returns for a missing, malformed or
+  unsupported header. Check for `{}` first to tell a whole response from
+  `416`.
+- `deepFreeze` freezes in place, so every holder of the object sees it
+  frozen. Copy first, for example with `structuredClone`, to keep a mutable
+  original. Only plain objects and arrays are frozen: a class instance, a
+  `Map`, a `Set`, a `Date` or a typed array inside stays mutable.
 
 ## Async utilities
 
 Use integer milliseconds from 0 to 2147483647 for `timeout`, `delay`,
-`timeoutify`, `Semaphore`, `Pool` and `Collector`. Invalid durations cause a
-`TypeError` (a rejection for promise helpers). Zero schedules a timer in
-the three promise helpers and disables the deadline in the three classes.
+`timeoutify`, `until` (both `msec` and `interval`), `Semaphore`, `Pool` and
+`Collector`. Invalid durations cause a `TypeError` (a rejection for promise
+helpers). Zero schedules a timer in `timeout`, `delay` and `timeoutify`,
+makes `until` probe exactly once and disables the deadline in the three
+classes.
 
 - `toBool = [() => true, () => false]`
   - Example: `const created = await mkdir(path).then(...toBool);`
@@ -50,6 +82,27 @@ the three promise helpers and disables the deadline in the three classes.
   — both `delay` and `timeout` reject with `signal.reason` on cancellation
 - `timeoutify<T>(promise: PromiseLike<T>, msec: number): Promise<T>`
   — does not cancel `promise` when the timer wins
+- `until<T>(probe: () => T | PromiseLike<T>, msec: number, options?: UntilOptions): Promise<T>`
+  - Calls `probe` at once and then every `interval` ms until it returns or
+    resolves to a truthy value; fulfills with that value
+  - Rejects with the error of `timeout(msec)` when the last probe, made at
+    the deadline, is still falsy; rejects at once with what `probe` throws
+  - `UntilOptions`: `{ interval?: number, signal?: AbortSignal }`, `interval`
+    defaults to `10`; an aborted `signal` rejects with `signal.reason`, also
+    when `probe` fails because of the same abort
+- `untilAborted<T>(task: T | PromiseLike<T>, signal?: AbortSignal | null): Promise<T>`
+  - Settles like `task`, or rejects with `signal.reason` as soon as `signal`
+    aborts; at once when it is already aborted
+  - Without a signal returns `Promise.resolve(task)`; does not cancel `task`
+- `anySignal(...signals: Array<AbortSignal | null | undefined>): AbortSignal | undefined`
+  - Skips `null`, `undefined` and repeated signals; returns `undefined` when
+    none is left and the signal itself, without a new one, when one is left
+  - For two or more returns a signal that aborts with the `reason` of the
+    first one to abort; already aborted when one of them is, with the reason
+    of the first aborted argument
+  - Throws `TypeError` for any other value
+  - Keeps its sources alive, so an inline `AbortSignal.timeout(msec)` works
+    as a deadline
 - `throttle(fn: (...args: Array<unknown>) => unknown, msec: number): LimitControl`
   - At most once per `msec`: leading call, trailing with latest args
 - `debounce(fn: Function, msec: number): LimitControl`
@@ -58,6 +111,17 @@ the three promise helpers and disables the deadline in the three classes.
   - `fn(...args)` — rate-limited wrapper
   - `cancel()` — clear timer, drop pending args
   - `flush()` — invoke pending args now (no-op if idle)
+
+```js
+const signal = anySignal(options.signal, lease.signal);
+const chunk = await untilAborted(reader.read(), signal);
+```
+
+```js
+const server = await until(() => servers.get(name), 5000);
+const row = await until(() => db.find(id), 2000, { interval: 50, signal });
+const isIdle = await until(() => queue.size === 0, 1000).then(...toBool);
+```
 
 ```js
 const { fn: onScroll, cancel } = throttle(updatePosition, 100);
@@ -219,6 +283,72 @@ try {
 }
 ```
 
+## Bytes utilities
+
+The codecs are strict and canonical: a byte sequence has exactly one text.
+Decoders return `null` for malformed input instead of throwing.
+
+- `bytesToHex(bytes: Uint8Array): string` — lowercase, two digits per byte
+- `hexToBytes(hex: string): Uint8Array | null` — `null` unless `hex` is a
+  string of even length made of `0-9a-f` only (uppercase is refused)
+- `bytesToBase64url(bytes: Uint8Array): string` — RFC 4648 §5 alphabet, no
+  padding
+- `base64urlToBytes(text: string): Uint8Array | null` — `null` unless `text`
+  is a string of `A-Za-z0-9_-` only (no `=`, `+`, `/` or whitespace), its
+  length is not `4n + 1` and the unused bits of the last character are zero
+- `concatBytes(...parts: Uint8Array[]): Uint8Array` — always a new array,
+  empty for no parts; throws `TypeError` unless every part is a `Uint8Array`
+- `toBytes(data: unknown): Uint8Array | null` — a `Uint8Array` as is, a
+  zero-copy view of any other typed array, `DataView`, `ArrayBuffer` or
+  `SharedArrayBuffer`, `null` for anything else (string, `Blob`, plain array)
+
+Encoders and `concatBytes` throw `TypeError` unless the argument is a
+`Uint8Array` (a `Buffer` or an array from another realm qualifies), so an
+`ArrayBuffer`, a `Uint16Array` or a plain array is never read as wrong bytes.
+
+```js
+const bytes = hexToBytes('00ff10'); // Uint8Array [0, 255, 16]
+bytesToHex(bytes); // '00ff10'
+hexToBytes('00FF10'); // null
+hexToBytes('0'); // null
+
+const text = bytesToBase64url(Uint8Array.of(251, 255)); // '-_8'
+base64urlToBytes(text); // Uint8Array [251, 255]
+base64urlToBytes('-_8='); // null: padding
+base64urlToBytes('-_9'); // null: the same bytes as '-_8'
+
+const head = Uint8Array.of(1, 2);
+concatBytes(head, Uint8Array.of(3)); // Uint8Array [1, 2, 3]
+concatBytes(head) === head; // false: a copy
+
+const digest = await crypto.subtle.digest('SHA-256', head); // ArrayBuffer
+bytesToHex(toBytes(digest)); // 'a12871fe...'
+toBytes('text'); // null
+```
+
+A decoder reports a failure the same way as `jsonParse`, so the caller picks
+the policy: a predicate is `hexToBytes(text) !== null`, and a parser that
+throws is a short wrapper.
+
+```js
+const parseKey = (text) => {
+  const bytes = base64urlToBytes(text);
+  if (bytes === null) throw new TypeError('Invalid base64url');
+  return bytes;
+};
+```
+
+The hex and base64url codecs use what the platform has: the `toBase64`,
+`fromBase64`, `toHex` and `fromHex` methods of `Uint8Array`, or `Buffer` in
+Node.js. Without them the same results come from JavaScript, in older browsers
+for example. The choice is made once, when the module is loaded.
+
+`toBytes` never copies: the result shares memory with `data`. It never throws
+and returns `null` for a detached buffer. Like the other functions it reads
+the internal type of a value, not `instanceof`, so data created in a `vm`
+context or another frame is accepted and an object that fakes
+`Symbol.toStringTag` or borrows a prototype is not.
+
 ## Crypto utilities
 
 - `cryptoRandom(min?: number, max?: number): number`
@@ -249,7 +379,13 @@ const domains = getX509names(x509);
 - `parseMonth(s: string): number`
 - `parseDay(s: string): number`
 - `parseEvery(s?: string): Every`
-- `nextEvent(every: Every, date?: Date): number`
+- `isEventDay(every: Every, date?: Date): boolean` — the year, month, day and
+  weekday of `every` match the UTC day of `date`. The time does not matter
+- `nextEvent(every: Every, date?: Date): number` — milliseconds from `date` to
+  the event on the same UTC day, `-1` when it has passed. `0` is both "now"
+  and "on another day": `isEventDay` with the same `date` tells them apart.
+  Minutes without an hour, as in `:05`, come every hour, so at 23:30 the event
+  is at 00:05 of the next day, or `-1` when `every` does not match that day
 
 ## Error utilities
 
@@ -324,7 +460,55 @@ const size = loaded.map((buffer) => buffer.length).unwrap(0);
   `[addr]:port` → `addr`
 - `parseParams(params: string): Cookies`
 - `parseCookies(cookie: string): Headers`
-- `parseRange(range: string): StreamRange`
+- `parseRange(range: string): StreamRange` — reads a single range of the
+  `bytes` unit: `bytes=0-99`, `bytes=900-` or `bytes=-100`. The result is `{}`
+  for anything else: no header, another unit, several ranges or a bound that
+  is not decimal. Send the whole resource then
+- `resolveRange(range: StreamRange, size: number): ResolvedRange | null` —
+  applies a parsed range to a resource of `size` bytes and returns the
+  inclusive `{ start, end }` positions of the selected bytes, clamped to the
+  last byte, so the length is `end - start + 1`. `{ tail }` selects the last
+  `tail` bytes. The result is `null` when no byte is selected: `start` is at
+  or after `size`, `end` is before `start`, `tail` is `0`, `size` is `0`,
+  the range is `{}`, or a bound is not a non-negative integer. `end` and
+  `tail` can be any large number or `Infinity`: they are clamped to `size`.
+
+  ```js
+  const range = metautil.parseRange(req.headers.range);
+  const part = metautil.resolveRange(range, size);
+  // 'bytes=0-99' of 1000 bytes: { start: 0, end: 99 }
+  // 'bytes=900-' of 1000 bytes: { start: 900, end: 999 }
+  // 'bytes=-100' of 1000 bytes: { start: 900, end: 999 }
+  // 'bytes=1000-' of 1000 bytes: null
+  ```
+
+## Log utilities
+
+They make text that a client can write safe for a log: it can not start a line
+of its own, hide a part of a line or fill the log.
+
+- `toLogLine(text: string, limit?: number): string` — `text` on one line.
+  Control and format characters, line and paragraph separators are written as
+  `\u{a}`. A text longer than `limit` characters, `200` by default, is cut
+  and ends with `...`. The limit counts characters before they are escaped
+- `errorToLog(value: unknown): string` — a thrown value with its causes, in
+  Node.js only. The message is on one line, followed by a line for each of the
+  first `50` frames of the stack. Up to `4` causes come next, each from a new
+  line after `Cause: `. Every line is made by `toLogLine` with the limit
+  `1000`. A value that is not an error by its type, such as data with a
+  `message` field, takes one line and shows only the message. It never throws
+
+```js
+console.log(`${ip}\t${toLogLine(req.method)}\t${toLogLine(req.url, 1000)}`);
+
+toLogLine('x\n10.0.0.1\tCALL'); // 'x\\u{a}10.0.0.1\\u{9}CALL'
+
+try {
+  await method(args);
+} catch (error) {
+  console.error(errorToLog(error));
+}
+```
 
 ## Network utilities
 
@@ -333,10 +517,83 @@ const size = loaded.map((buffer) => buffer.length).unwrap(0);
   reads the request body; default `limit` is 10MB
 - `ipToInt(ip?: string): number` — canonical IPv4, otherwise `NaN`
 - `intToIp(int: number): string`
+- `ipToBytes(ip: unknown): Uint8Array | null` — 4 bytes of an IPv4 address or
+  16 bytes of an IPv6 address, `null` for anything else. IPv4 is read as in
+  `ipToInt`. IPv6 is read as `net.isIPv6` reads it: groups of 1 to 4 hex
+  digits in any case, one `::` for at least one group, a dotted IPv4 tail. A
+  zone id is not a part of the address: strip `%eth0`, brackets, a prefix
+  length and a port before the call
+- `bytesToIp(bytes: Uint8Array): string` — dotted decimal for 4 bytes,
+  RFC 5952 text for 16 bytes: lower case, no leading zeros, the leftmost
+  longest run of two or more zero groups as `::`, a dotted tail for an
+  IPv4-mapped address. Throws `TypeError` for any other argument
+- `isLoopback(host: unknown): boolean` — `true` for the name `localhost` and
+  names under `.localhost` in any case, IPv4 `127.0.0.0/8`, IPv6 `::1` and
+  an IPv4-mapped loopback (`::ffff:127.0.0.1`) in any spelling. An IPv6
+  address may be in brackets or have a zone id: `[::1]`, `::1%lo`. Anything
+  else is `false`, also `localhost.` with a trailing dot, `127.1`, `0.0.0.0`
+  and `::`. It is a syntactic check of the given text and resolves nothing
+- `ipNetwork(ip: string): string` — the key to count a client by in rate and
+  connection limits. An IPv4 address is the key itself. An IPv4-mapped IPv6
+  address gives its IPv4 address, so a dual-stack listener and an IPv4
+  listener agree. Any other IPv6 address gives its `/64` network in RFC 5952
+  text, because one host usually owns a whole `/64`. A zone id is dropped,
+  whatever characters the interface name has except white space, `%`, `/` and
+  brackets. A value that is not an IP address, a non-string too, is returned
+  unchanged, so the name of a Unix socket or a placeholder stays a usable key
 - `httpApiCall(url: string, options: ApiOptions): Promise<object>`
   - `options.method?: HttpMethod`
   - `options.headers?: object`
   - `options.body?: Body`
+
+`ipToBytes`, `bytesToIp`, `isLoopback` and `ipNetwork` have no dependencies
+on Node.js and are a part of the browser module. `ipToBytes` and `bytesToIp`
+together give one text for every spelling of an address:
+
+```js
+const canonical = (ip) => bytesToIp(ipToBytes(ip)); // throws if not an IP
+canonical('2001:0DB8:0:0:0:0:0:1'); // '2001:db8::1'
+canonical('0:0:0:0:0:FFFF:C000:201'); // '::ffff:192.0.2.1'
+
+// IPv4 client of a dual-stack socket
+const bytes = ipToBytes('::ffff:192.0.2.1');
+bytesToIp(bytes.subarray(12)); // '192.0.2.1'
+
+ipNetwork('192.0.2.1'); // '192.0.2.1'
+ipNetwork('::FFFF:C000:201'); // '192.0.2.1'
+ipNetwork('2001:DB8:1:2:a:b:c:d'); // '2001:db8:1:2::/64'
+ipNetwork('2001:db8:1:2::1'); // '2001:db8:1:2::/64'
+ipNetwork('fe80::1%eth0'); // 'fe80::/64'
+ipNetwork('/run/app.sock'); // '/run/app.sock'
+```
+
+## Number utilities
+
+- `isIntegerInRange(value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): boolean`
+  is `true` only when `value` is a safe integer and `min <= value <= max`,
+  both bounds inclusive. It is `false` for `NaN`, `Infinity`, fractions,
+  numeric strings, `BigInt`, `Number` objects and integers outside the safe
+  range, and when a bound is not a number, is `NaN` or `min > max`. It never
+  throws. `-0` is treated as `0`. In TypeScript it narrows `value` to
+  `number`.
+
+```js
+isIntegerInRange(42); // true: a counter, size or timestamp from 0
+isIntegerInRange(-1); // false
+isIntegerInRange('42'); // false
+isIntegerInRange(8000, 1, 65535); // true: a port
+isIntegerInRange(-5, -10, 10); // true
+isIntegerInRange(5, -Infinity); // true: any safe integer
+```
+
+| Check                                | Call                                 |
+| ------------------------------------ | ------------------------------------ |
+| natural number: `isNatural(v)`       | `isIntegerInRange(v)`                |
+| count up to a limit: `isCount(v, n)` | `isIntegerInRange(v, 0, n)`          |
+| sequence number from 1: `isSeq(v)`   | `isIntegerInRange(v, 1)`             |
+| timer delay: `isTimeout(v)`          | `isIntegerInRange(v, 0, 2147483647)` |
+| TCP or UDP port                      | `isIntegerInRange(v, 1, 65535)`      |
+| option in `min..max`                 | `isIntegerInRange(v, min, max)`      |
 
 ## Objects utilities
 
@@ -345,6 +602,32 @@ const size = loaded.map((buffer) => buffer.length).unwrap(0);
 - `jsonParse(data?: Buffer | string | null): unknown` — safe parse; returns
   `null` on error or nullish input
 - `isHashObject(o: string | number | boolean | object): boolean`
+- `isPlainObject(value: unknown): value is Record<string, unknown>` — `true`
+  for a non-array object whose prototype is `null` or `Object.prototype`,
+  also the `Object.prototype` of another realm (`node:vm` context, iframe).
+  `isHashObject` accepts any non-array object, so a `Date`, a `Map` and class
+  instances pass it and fail `isPlainObject`. Only the prototype is examined.
+  A `Proxy` answers through its traps, and an error they throw propagates.
+- `hasExactKeys(value: unknown, names: ReadonlyArray<string>): boolean` —
+  `true` when `value` passes `isPlainObject` and its own enumerable string
+  keys are exactly `names`, in any order. Symbol keys, non-enumerable and
+  inherited properties do not count. `names` must hold distinct strings: a
+  repeated name is `false` for the exact object and `true` for an object
+  with one unknown key per repeat. A missing name is always `false`.
+- `deepFreeze<T>(value: T): DeepReadonly<T>` — freezes `value` and every
+  plain object and array reachable through them, in place, and returns it.
+  Plain is what `isPlainObject` accepts. Cycles and shared references are
+  visited once, a deep structure does not overflow the stack, and an object
+  that is already frozen is still walked, unless an earlier `deepFreeze` has
+  frozen everything in it. The value is data, as from `JSON.parse`: only
+  enumerable properties with string keys are read and followed. An object
+  under a symbol key or in a non-enumerable property is not frozen, and an
+  accessor may be called, so do not pass objects that compute their parts.
+  Anything else is left as is and not visited: class instances, `Map`, `Set`,
+  `Date`, typed arrays, functions, module namespaces, `process.env` and live
+  objects such as timers and signals, which stop working when frozen. The
+  exports of a CommonJS module are usually a plain object: do not pass a value
+  that holds them. A primitive is returned unchanged.
 - `flatObject(source: Dictionary, fields?: Strings): Dictionary`
 - `unflatObject(source: Dictionary, fields: Strings): Dictionary`
 - `getSignature(method: Function): Strings`
@@ -1075,6 +1358,99 @@ const player = { name: 'Marcus', score: 1500, socket };
 const playerState = projection(player, ['name', 'score']);
 ```
 
+### `partitionPoint<T>(list: ArrayLike<T>, isBefore: (item: T) => unknown): number`
+
+Binary search in a partitioned list: every item for which `isBefore` is
+truthy comes before every item for which it is falsy, as in a sorted array.
+Returns the index of the first item that is not before: `list.length` when
+all items are before and `0` for an empty list. Calls `isBefore` O(log n)
+times and works on arrays, typed arrays and other array-likes. The partition
+is not checked: the result for an unpartitioned list is unspecified.
+
+```js
+const sorted = [1, 3, 3, 7];
+const lower = partitionPoint(sorted, (item) => item < 3); // 1
+const upper = partitionPoint(sorted, (item) => item <= 3); // 3
+const found = lower < sorted.length && sorted[lower] === 3; // true
+const index = partitionPoint(sorted, (item) => item <= 5); // 3
+sorted.splice(index, 0, 5); // [1, 3, 3, 5, 7], still sorted
+```
+
+A `lowerBound(list, test)` that returns the first index where `test` holds
+is `partitionPoint(list, (item) => !test(item))`.
+
+### `chunksOf<T>(list: ReadonlyArray<T>, size: number): Array<Array<T>>`
+
+Splits an array into consecutive parts of `size` items; the last part holds
+the remainder. An empty array gives `[]`, there are no empty parts. The parts
+are new arrays (shallow copies) and the input is not changed. Throws
+`TypeError` unless `list` is an array and `size` is a positive safe integer:
+copy other collections first, for example `chunksOf([...set], 64)`.
+
+```js
+chunksOf([1, 2, 3, 4, 5], 2); // [[1, 2], [3, 4], [5]]
+for (const batch of chunksOf(ids, 64)) {
+  await Promise.all(batch.map(load));
+}
+```
+
+## Bounded collections
+
+A `Map` or a `Set` iterates in insertion order, so it is a bounded FIFO or
+LRU cache once its oldest entries are evicted. These functions work on the
+caller's own collection instead of a cache class: the reads, the eviction
+policy and the collection type stay with the caller.
+
+- `trimOldest(collection: Map | Set, capacity: number, onEvict?): void`
+  deletes the oldest entries until `collection.size <= capacity`.
+- `remember<K, V>(map: Map<K, V>, key: K, value: V, capacity: number, onEvict?): V`
+  stores `value` as the newest entry (an existing key moves to the end),
+  evicts the oldest entries above `capacity` and returns `value`. With
+  `capacity` `0` nothing is kept.
+- `onEvict(key, value): void` is called for each evicted entry, the oldest
+  first, after the entry is removed; for a `Set` both arguments are the
+  value. Use it to release what an entry holds or to delete the entry from
+  other indexes. It may change the collection, also delete the same key
+  again or put the entry back to keep it. One call visits at most as many
+  entries as the collection had, so it always ends, and the collection stays
+  above `capacity` when too many entries are put back. The pass includes the
+  entry that `remember` has just stored: it is evicted when all older ones
+  are put back. A value that `remember` replaces under its own key is not
+  evicted, so refreshing an entry does not call it. An error it throws
+  propagates: that entry is already removed, later entries stay until the
+  next call.
+
+`capacity` is a non-negative safe integer or `Infinity`. Any other value
+throws `TypeError` before the collection is changed: `size > NaN` is always
+false, so a miscalculated capacity would silently remove the bound.
+`Set.add` and `Map.set` do not move an existing entry: only `remember`
+refreshes its position.
+
+```js
+const CAPACITY = 1000;
+const cache = new Map();
+
+// FIFO: the entry inserted first is evicted first
+cache.set(key, value);
+trimOldest(cache, CAPACITY);
+
+// LRU: a write and a hit make the entry the newest
+remember(cache, key, value, CAPACITY);
+const read = (key) => {
+  const value = cache.get(key);
+  if (value !== undefined) remember(cache, key, value, CAPACITY);
+  return value;
+};
+
+// Bounded Set of the latest ids
+const seen = new Set();
+seen.add(id);
+trimOldest(seen, CAPACITY);
+
+// Release what an evicted entry holds
+remember(handles, path, handle, CAPACITY, (path, handle) => handle.close());
+```
+
 ## Class `Semaphore`
 
 Limit the number of concurrent operations with `run(fn, signal?)`. It
@@ -1116,14 +1492,131 @@ try {
 ```
 
 All three acquisition methods reject a cancelled wait with `signal.reason`.
-`run` starts the callback immediately when a slot is free. To limit how long
-a caller waits for a response, use `timeoutify(semaphore.run(work), ms)`.
-The slot stays occupied until `work` settles. Pass the signal into the work
-itself if it supports cancellation.
+`run` starts the callback immediately when a slot is free and never starts
+it after a cancelled wait. To limit how long a caller waits for a response,
+use `timeoutify(semaphore.run(work), ms)`. The slot stays occupied until
+`work` settles. Pass the signal into the work itself if it supports
+cancellation.
 
 If a project's zero timeout means immediate refusal, configure
 `size: timeout === 0 ? 0 : size`. During shutdown, stop new submissions
 in the application before calling `cancelPending`.
+
+## Class `KeyedSemaphore`
+
+A `Semaphore` per key. Every key has its own slots and queue, so keys never
+wait for each other. All keys share the options of the constructor unless a
+call passes options for its key. A key is tracked only while one of its
+slots is taken: an idle key leaves nothing behind.
+
+Run the tasks of one key one at a time, in call order. A failed task does
+not stop the next one:
+
+```js
+const chats = new KeyedSemaphore({
+  concurrency: 1,
+  size: Number.MAX_SAFE_INTEGER,
+});
+const save = (chatId, message) =>
+  chats.run(chatId, () => storage.append(chatId, message));
+```
+
+Refuse work above a limit per key. The default `size` of `0` does not queue:
+
+```js
+const transfers = new KeyedSemaphore({ concurrency: 4 });
+try {
+  await transfers.run(token, () => upload(stream));
+} catch (error) {
+  // 'Semaphore queue is full' for the fifth concurrent upload of a token
+}
+```
+
+Keep the queues of many names in one instance, each name with its own
+options. A name that changes its options keeps the old limit until it is
+idle, with no call running or waiting. Under steady load that may never
+happen:
+
+```js
+const queues = new KeyedSemaphore();
+const call = (name, options, handler, signal) =>
+  queues.run(name, handler, signal, options);
+await call('chat/send', { concurrency: 10, size: 100, timeout: 5000 }, send);
+```
+
+- `constructor(options?)` takes the options of `Semaphore`,
+  `{ concurrency, size = 0, timeout = 0 }`, as the default for every key.
+  Invalid options throw a `TypeError` here. Without them every new key needs
+  its own options.
+- `take(key, signal?, options?)`, `enter(key, signal?, options?)`,
+  `leave(key)` and `run(key, fn, signal?, options?)` work like the
+  `Semaphore` methods for the slots of that key. Keys are compared like `Map`
+  keys and can be any value.
+- `options` are the `Semaphore` options of that key. They apply when the key
+  starts being tracked and replace the default as a whole, without merging.
+  A tracked key keeps the options it started with: `options` passed for it
+  are ignored and not checked until the key is idle again. Invalid options
+  for a new key, or no options at all, throw a `TypeError` and the key stays
+  untracked. Pass `undefined` for `signal` to give options without a signal.
+- `leave(key)` forgets the key when its last slot is returned. It throws
+  `Semaphore over-release` for a key that holds no slot.
+- `cancelPending(reason?)` rejects everyone waiting for any key. Taken slots
+  stay taken until `leave`.
+- `get(key)` returns the `Semaphore` of a tracked key or `undefined`. Read
+  `counter`, `pending` and `empty` from it, and `concurrency`, `size` and
+  `timeout` for the options in force. Acquire and release only through the
+  keyed methods.
+- `count` is the number of tracked keys. It returns to `0` when every slot
+  is returned.
+
+A waiter that times out or is cancelled keeps the key tracked while others
+hold its slots. `run` checks the signal again after the wait, so a cancelled
+task does not start even when its slot is released in the same turn. A call
+refused for an idle key, such as one with an already aborted signal, does
+not start tracking it.
+
+## Class `TokenBucket`
+
+A rate limiter that only counts: no timers and no promises. The bucket
+starts full, refills at `rate` tokens per second up to `capacity` and each
+`take` either removes its cost or refuses.
+
+Limit events per second with a burst:
+
+```js
+const signals = new TokenBucket({ rate: 100, capacity: 200 });
+if (!signals.take()) throw new Error('Too many requests');
+```
+
+Limit a bitrate by spending one token per byte:
+
+```js
+const relay = new TokenBucket({ rate: bitrate / 8 });
+if (relay.take(packet.length)) socket.send(packet);
+else dropped += packet.length;
+```
+
+- `constructor({ rate, capacity, now = Date.now() })`: `rate` and `capacity`
+  are positive finite numbers and can be fractional. `capacity` defaults to
+  `rate`, but not less than `1`. It must be at least the largest cost, or
+  `take` never grants that cost. `now` is the starting time in milliseconds.
+  Invalid options throw a `TypeError`.
+- `take(cost = 1, now = Date.now()): boolean` adds the tokens earned since
+  the previous call, then removes `cost` tokens and returns `true`. When
+  fewer are available it returns `false` and removes nothing. A cost above
+  `capacity` always returns `false`, a cost of `0` always returns `true`.
+  A negative or non-finite `cost` and a non-finite `now` throw a `TypeError`.
+- `tokens: number` is the amount available as of the last `take`, from `0` to
+  `capacity`. It does not read the clock.
+
+Pass `now` from the same millisecond clock to the constructor and every
+`take` to control time, for example in tests. When `now` is earlier than the
+latest time seen, nothing is added and the latest time stays the reference,
+so timestamps that arrive out of order do not earn the same interval twice.
+When it is more than a minute earlier, the clock was set back: nothing is
+added and refill continues from the new time. With integer rates, costs and
+timestamps the count is exact: taking one token every 100 ms at `rate: 10`
+never fails.
 
 ## Strings utilities
 
@@ -1142,6 +1635,8 @@ in the application before calling `cancelPending`.
 - `isConstant(s: string): boolean`
 - `fileExt(fileName: string): string`
 - `trimLines(s: string): string`
+- `toLogLine(text: string, limit?: number): string` — see
+  [Log utilities](#log-utilities)
 
 ## Units utilities
 
