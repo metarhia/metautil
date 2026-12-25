@@ -628,20 +628,18 @@ const duration = (s) => {
 
 const twoDigit = (n) => n.toString().padStart(2, '0');
 
-const utcDate = (date) => {
+const nowDate = (date = new Date()) => {
   const yyyy = date.getUTCFullYear().toString();
   const mm = twoDigit(date.getUTCMonth() + 1);
   const dd = twoDigit(date.getUTCDate());
   return `${yyyy}-${mm}-${dd}`;
 };
 
-const nowDate = (date = new Date()) => utcDate(date);
-
 const nowDateTimeUTC = (date = new Date(), timeSep = ':') => {
   const hh = twoDigit(date.getUTCHours());
   const min = twoDigit(date.getUTCMinutes());
   const ss = twoDigit(date.getUTCSeconds());
-  return `${utcDate(date)}T${hh}${timeSep}${min}${timeSep}${ss}`;
+  return `${nowDate(date)}T${hh}${timeSep}${min}${timeSep}${ss}`;
 };
 
 const MONTHS = [
@@ -904,14 +902,12 @@ const unflatObject = (source, fields) => {
         throw new Error(`Can not combine keys: key "${prefix}" already exists`);
       }
       const newKey = key.substring(prefix.length).toLowerCase();
-      const section = readOwn(result, prefix);
-      if (section !== undefined) {
-        writeObjectKey(section, newKey, value);
-      } else {
-        const created = {};
-        writeObjectKey(created, newKey, value);
-        writeObjectKey(result, prefix, created);
+      let section = readOwn(result, prefix);
+      if (section === undefined) {
+        section = {};
+        writeObjectKey(result, prefix, section);
       }
+      writeObjectKey(section, newKey, value);
       continue;
     }
     writeObjectKey(result, key, value);
@@ -1520,26 +1516,20 @@ class Emitter {
   }
 
   #addListener(eventName, listener, isOnce) {
-    const event = this.#events.get(eventName);
-    const count = event === undefined ? 0 : event.on.length;
-    if (event !== undefined && event.on.includes(listener)) {
+    const event = this.#events.get(eventName) ?? { on: [], once: new Set() };
+    if (event.on.includes(listener)) {
       throw new Error('Duplicate listeners detected');
     }
-    if (count >= this.#maxListeners) {
+    if (event.on.length >= this.#maxListeners) {
       const max = String(this.#maxListeners);
       throw new Error(
         `MaxListenersExceededWarning: Possible memory leak. ` +
           `Current maxListeners is ${max}.`,
       );
     }
-    if (event === undefined) {
-      const once = new Set();
-      if (isOnce) once.add(listener);
-      this.#events.set(eventName, { on: [listener], once });
-    } else {
-      event.on = [...event.on, listener];
-      if (isOnce) event.once.add(listener);
-    }
+    event.on = [...event.on, listener];
+    if (isOnce) event.once.add(listener);
+    this.#events.set(eventName, event);
   }
 
   on(eventName, listener) {
