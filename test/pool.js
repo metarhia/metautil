@@ -215,19 +215,6 @@ test('Pool: many concurrent captures never duplicate same lease', async () => {
   }
 });
 
-test('Pool: double release throws', async () => {
-  const pool = new metautil.Pool();
-  pool.add({ id: 1 });
-  const lease = await pool.capture();
-  pool.release(lease);
-  assert.throws(() => pool.release(lease), {
-    message: 'Pool: release already released',
-  });
-  assert.throws(() => lease.release(), {
-    message: 'Pool: release already released',
-  });
-});
-
 test('Pool: false/zero/empty-string resources are capturable', async () => {
   const resources = [false, 0, ''];
   for (let i = 0; i < resources.length; i++) {

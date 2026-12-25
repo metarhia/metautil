@@ -31,6 +31,7 @@
     "trie.js",
     "unrolled.js",
     "struct.js",
+    "random.js",
     "browser.js"
   ]
 }

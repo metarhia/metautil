@@ -716,20 +716,18 @@ const duration = (s) => {
 
 const twoDigit = (n) => n.toString().padStart(2, '0');
 
-const utcDate = (date) => {
+const nowDate = (date = new Date()) => {
   const yyyy = date.getUTCFullYear().toString();
   const mm = twoDigit(date.getUTCMonth() + 1);
   const dd = twoDigit(date.getUTCDate());
   return `${yyyy}-${mm}-${dd}`;
 };
 
-const nowDate = (date = new Date()) => utcDate(date);
-
 const nowDateTimeUTC = (date = new Date(), timeSep = ':') => {
   const hh = twoDigit(date.getUTCHours());
   const min = twoDigit(date.getUTCMinutes());
   const ss = twoDigit(date.getUTCSeconds());
-  return `${utcDate(date)}T${hh}${timeSep}${min}${timeSep}${ss}`;
+  return `${nowDate(date)}T${hh}${timeSep}${min}${timeSep}${ss}`;
 };
 
 const MONTHS = [
@@ -1624,26 +1622,20 @@ class Emitter {
   }
 
   #addListener(eventName, listener, isOnce) {
-    const event = this.#events.get(eventName);
-    const count = event === undefined ? 0 : event.on.length;
-    if (event !== undefined && event.on.includes(listener)) {
+    const event = this.#events.get(eventName) ?? { on: [], once: new Set() };
+    if (event.on.includes(listener)) {
       throw new Error('Duplicate listeners detected');
     }
-    if (count >= this.#maxListeners) {
+    if (event.on.length >= this.#maxListeners) {
       const max = String(this.#maxListeners);
       throw new Error(
         `MaxListenersExceededWarning: Possible memory leak. ` +
           `Current maxListeners is ${max}.`,
       );
     }
-    if (event === undefined) {
-      const once = new Set();
-      if (isOnce) once.add(listener);
-      this.#events.set(eventName, { on: [listener], once });
-    } else {
-      event.on = [...event.on, listener];
-      if (isOnce) event.once.add(listener);
-    }
+    event.on = [...event.on, listener];
+    if (isOnce) event.once.add(listener);
+    this.#events.set(eventName, event);
   }
 
   on(eventName, listener) {
@@ -2784,10 +2776,8 @@ class ListNode {
 
   static create(value, prev = null, next = null) {
     const node = new ListNode(value);
-    node.prev = prev;
-    node.next = next;
-    if (prev !== null) prev.next = node;
-    if (next !== null) next.prev = node;
+    ListNode.link(prev, node);
+    ListNode.link(node, next);
     return node;
   }
 
@@ -2808,8 +2798,7 @@ class ListNode {
   unlink() {
     const prev = this.prev;
     const next = this.next;
-    if (prev !== null) prev.next = next;
-    if (next !== null) next.prev = prev;
+    ListNode.link(prev, next);
     this.prev = null;
     this.next = null;
     return { prev, next };
@@ -2969,32 +2958,21 @@ class List {
   }
 
   drop(n) {
-    if (!Number.isInteger(n) || n === 0) return;
+    if (!Number.isInteger(n)) return;
     const size = this.#size;
-    if (size === 0) return;
-    if (n > 0) {
-      if (n >= size) return void this.clear();
-      const lastDropped = this.#nodeAt(n - 1);
-      this.#detachRange(this.#head, lastDropped, n);
-      return;
-    }
-    const count = -n;
-    if (count >= size) return void this.clear();
-    const firstDropped = this.#nodeAt(size - count);
-    this.#detachRange(firstDropped, this.#tail, count);
+    const count = Math.min(Math.abs(n), size);
+    if (count === 0) return;
+    if (n > 0) this.#detachRange(this.#head, this.#nodeAt(count - 1), count);
+    else this.#detachRange(this.#nodeAt(size - count), this.#tail, count);
   }
 
   take(n) {
-    if (!Number.isInteger(n) || n === 0) return null;
+    if (!Number.isInteger(n)) return null;
     const size = this.#size;
-    if (size === 0) return null;
-    if (n > 0) {
-      const count = Math.min(n, size);
-      return List.#copyFrom(this.#head, count);
-    }
-    const count = Math.min(-n, size);
-    const firstTaken = this.#nodeAt(size - count);
-    return List.#copyFrom(firstTaken, count);
+    const count = Math.min(Math.abs(n), size);
+    if (count === 0) return null;
+    const first = n > 0 ? this.#head : this.#nodeAt(size - count);
+    return List.#copyFrom(first, count);
   }
 
   slice(start = 0, end) {
@@ -3013,16 +2991,10 @@ class List {
     if (size <= 1 || !Number.isInteger(n)) return;
     const steps = ((n % size) + size) % size;
     if (steps === 0) return;
-    const node = this.#nodeAt(steps);
-    const head = this.#head;
-    const tail = this.#tail;
-    const prev = node.prev;
-    tail.next = head;
-    head.prev = tail;
-    node.prev = null;
-    prev.next = null;
-    this.#head = node;
-    this.#tail = prev;
+    const first = this.#head;
+    const last = this.#nodeAt(steps - 1);
+    this.#detachRange(first, last, steps);
+    this.#attach(first, last, steps, null);
   }
 
   swap(i, j) {
@@ -3104,21 +3076,8 @@ class List {
 
   remove(...values) {
     const { length } = values;
-    if (length === 0) return 0;
     let removed = 0;
     let node = this.#head;
-    if (length === 1) {
-      const target = values[0];
-      while (node !== null) {
-        const next = node.next;
-        if (node.value === target) {
-          this.#detachRange(node, node, 1);
-          removed++;
-        }
-        node = next;
-      }
-      return removed;
-    }
     while (node !== null) {
       const next = node.next;
       for (let i = 0; i < length; i++) {
@@ -3156,19 +3115,13 @@ class List {
   }
 
   toReversed() {
+    const result = new List();
     let node = this.#tail;
-    if (node === null) return new List();
-    const head = new ListNode(node.value);
-    let tail = head;
-    node = node.prev;
     while (node !== null) {
-      const copied = new ListNode(node.value);
-      copied.prev = tail;
-      tail.next = copied;
-      tail = copied;
+      result.#push(node.value);
       node = node.prev;
     }
-    return List.#create(head, tail, this.#size);
+    return result;
   }
 
   sort(compare) {
@@ -3279,18 +3232,11 @@ class List {
     return -1;
   }
 
-  sum(fn) {
+  sum(fn = (value) => value) {
     let total = 0;
     let node = this.#head;
-    if (fn !== undefined) {
-      while (node !== null) {
-        total += fn(node.value);
-        node = node.next;
-      }
-      return total;
-    }
     while (node !== null) {
-      total += node.value;
+      total += fn(node.value);
       node = node.next;
     }
     return total;
@@ -3302,29 +3248,13 @@ class List {
   }
 
   min(compare = compareAsc) {
-    let result = undefined;
-    let node = this.#head;
-    if (node === null) return result;
-    result = node.value;
-    node = node.next;
-    while (node !== null) {
-      if (compare(node.value, result) < 0) result = node.value;
-      node = node.next;
-    }
-    return result;
+    const pick = (best, value) => (compare(value, best) < 0 ? value : best);
+    return this.#size === 0 ? undefined : this.reduce(pick);
   }
 
   max(compare = compareAsc) {
-    let result = undefined;
-    let node = this.#head;
-    if (node === null) return result;
-    result = node.value;
-    node = node.next;
-    while (node !== null) {
-      if (compare(node.value, result) > 0) result = node.value;
-      node = node.next;
-    }
-    return result;
+    const pick = (best, value) => (compare(value, best) > 0 ? value : best);
+    return this.#size === 0 ? undefined : this.reduce(pick);
   }
 
   isEmpty() {
@@ -4030,33 +3960,25 @@ class Struct {
   }
 }
 
-// browser.js
+// random.js
 
-const UINT32_MAX = 0xffffffff;
-const BUF_LEN = 1024;
-const BUF_SIZE = BUF_LEN * Uint32Array.BYTES_PER_ELEMENT;
+const UINT32_RANGE = 0x100000000;
+const RANDOM_BYTES = 1024 * Uint32Array.BYTES_PER_ELEMENT;
 
-const randomBuffer = crypto.getRandomValues(new Uint8Array(BUF_SIZE));
-
-const randomPrefetcher = {
-  buf: randomBuffer,
-  view: new DataView(
-    randomBuffer.buffer,
-    randomBuffer.byteOffset,
-    randomBuffer.byteLength,
-  ),
-  pos: 0,
-  next() {
-    const { buf, view, pos } = this;
-    let start = pos;
-    if (start === buf.length) {
-      start = 0;
-      crypto.getRandomValues(buf);
+// Fractions from a block of random bytes. Platforms differ only in `fill`
+const createRandomSource = (fill) => {
+  const bytes = new Uint8Array(RANDOM_BYTES);
+  const view = new DataView(bytes.buffer);
+  let pos = RANDOM_BYTES;
+  return () => {
+    if (pos === RANDOM_BYTES) {
+      fill(bytes);
+      pos = 0;
     }
-    const rnd = view.getUint32(start, true) / (UINT32_MAX + 1);
-    this.pos = start + Uint32Array.BYTES_PER_ELEMENT;
-    return rnd;
-  },
+    const fraction = view.getUint32(pos, true) / UINT32_RANGE;
+    pos += Uint32Array.BYTES_PER_ELEMENT;
+    return fraction;
+  };
 };
 
 const toRange = (rnd, min, max) => {
@@ -4067,15 +3989,13 @@ const toRange = (rnd, min, max) => {
   return a + Math.floor(rnd * (b - a + 1));
 };
 
-const cryptoRandom = (min, max) => {
-  const rnd = randomPrefetcher.next();
-  return toRange(rnd, min, max);
-};
+// browser.js
 
-const random = (min, max) => {
-  const rnd = Math.random();
-  return toRange(rnd, min, max);
-};
+const nextRandom = createRandomSource((bytes) => crypto.getRandomValues(bytes));
+
+const cryptoRandom = (min, max) => toRange(nextRandom(), min, max);
+
+const random = (min, max) => toRange(Math.random(), min, max);
 
 const generateUUID = () => crypto.randomUUID();
 
