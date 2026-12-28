@@ -57,6 +57,7 @@ const NODE_ONLY = new Set([
   'deserializeHash',
   'directoryExists',
   'ensureDirectory',
+  'errorToLog',
   'exists',
   'fileExists',
   'generateToken',

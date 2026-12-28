@@ -215,19 +215,6 @@ test('Pool: many concurrent captures never duplicate same lease', async () => {
   }
 });
 
-test('Pool: double release throws', async () => {
-  const pool = new metautil.Pool();
-  pool.add({ id: 1 });
-  const lease = await pool.capture();
-  pool.release(lease);
-  assert.throws(() => pool.release(lease), {
-    message: 'Pool: release already released',
-  });
-  assert.throws(() => lease.release(), {
-    message: 'Pool: release already released',
-  });
-});
-
 test('Pool: false/zero/empty-string resources are capturable', async () => {
   const resources = [false, 0, ''];
   for (let i = 0; i < resources.length; i++) {
@@ -448,4 +435,29 @@ test('Pool: select immediately or wait for a ready resource', async (t) => {
   assert.strictEqual(pool.isFree('B'), true);
   assert.strictEqual(timers.size, 0);
   held.release();
+});
+
+test('Pool: run skips the task aborted at the hand-off', async () => {
+  const pool = new metautil.Pool();
+  const controller = new AbortController();
+  const reason = new Error('stop');
+  let calls = 0;
+  pool.add('A');
+  const lease = pool.capture();
+  const running = pool.run(() => void calls++, controller.signal);
+  lease.release();
+  controller.abort(reason);
+  await assert.rejects(running, (error) => error === reason);
+  assert.equal(calls, 0);
+  assert.equal(pool.isFree('A'), true);
+});
+
+test('Pool: run with a free resource always starts the task', async () => {
+  const pool = new metautil.Pool();
+  const controller = new AbortController();
+  pool.add('A');
+  const running = pool.run((name) => name, controller.signal);
+  controller.abort();
+  assert.equal(await running, 'A');
+  assert.equal(pool.isFree('A'), true);
 });

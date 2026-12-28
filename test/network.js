@@ -197,9 +197,7 @@ test('Network: httpApiCall (POST)', async () => {
   const expectedBody = '{"key":"value"}';
   const expectedLength = Buffer.byteLength(expectedBody).toString();
 
-  const server = http.createServer();
-
-  server.on('request', async (req, res) => {
+  const { server, url } = await startServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
 
@@ -211,12 +209,6 @@ test('Network: httpApiCall (POST)', async () => {
 
     res.end('{"key":"value"}');
   });
-
-  server.listen(0);
-
-  await once(server, 'listening');
-
-  const url = `http://localhost:${server.address().port}`;
   const headers = { 'Custom-Header': 'custom-value' };
   const body = '{"key":"value"}';
   const method = 'POST';
@@ -224,17 +216,13 @@ test('Network: httpApiCall (POST)', async () => {
   try {
     const res = await metautil.httpApiCall(url, { method, headers, body });
     assert.deepStrictEqual(res, { key: 'value' });
-  } catch (err) {
-    assert.ifError(err);
+  } finally {
+    server.close();
   }
-
-  server.close();
 });
 
 test('Network: httpApiCall (POST without body)', async () => {
-  const server = http.createServer();
-
-  server.on('request', async (req, res) => {
+  const { server, url } = await startServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
 
@@ -246,28 +234,18 @@ test('Network: httpApiCall (POST without body)', async () => {
 
     res.end('{"key":"value"}');
   });
-
-  server.listen(0);
-
-  await once(server, 'listening');
-
-  const url = `http://localhost:${server.address().port}`;
   const headers = { 'Custom-Header': 'custom-value' };
 
   try {
     const res = await metautil.httpApiCall(url, { method: 'POST', headers });
     assert.deepStrictEqual(res, { key: 'value' });
-  } catch (err) {
-    assert.ifError(err);
+  } finally {
+    server.close();
   }
-
-  server.close();
 });
 
 test('Network: httpApiCall (GET)', async () => {
-  const server = http.createServer();
-
-  server.on('request', (req, res) => {
+  const { server, url } = await startServer((req, res) => {
     assert.strictEqual(req.headers['content-length'], undefined);
     assert.strictEqual(req.headers['content-type'], 'application/json');
     assert.strictEqual(req.headers['custom-header'], 'custom-value');
@@ -275,22 +253,14 @@ test('Network: httpApiCall (GET)', async () => {
 
     res.end('{"key":"value"}');
   });
-
-  server.listen(0);
-
-  await once(server, 'listening');
-
-  const url = `http://localhost:${server.address().port}`;
   const headers = { 'Custom-Header': 'custom-value' };
 
   try {
     const res = await metautil.httpApiCall(url, { method: 'GET', headers });
     assert.deepStrictEqual(res, { key: 'value' });
-  } catch (err) {
-    assert.ifError(err);
+  } finally {
+    server.close();
   }
-
-  server.close();
 });
 
 test('Network: ipToInt rejects noncanonical octets', () => {
