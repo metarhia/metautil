@@ -52,7 +52,7 @@
     "metaskills": "^1.0.6",
     "metatests": "^0.9.3",
     "prettier": "^3.10.3",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "overrides": {
     "minimatch": "^11.0.1"
